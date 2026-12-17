@@ -66,8 +66,8 @@
 | Функция | Где | API |
 |---|---|---|
 | Лендинг 1:1 по референсу | `frontend/src/widgets/home-landing/`, фон `frontend/public/bg/`, скрипт `frontend/scripts/build-scene-assets.py` | SSR `/stats`, `/leaderboard?board=amount&limit=5`, `/feed?limit=3` |
-| Таймер до дедлайна и фазы | `frontend/src/widgets/home-landing/ui/hero-timer.tsx`, `frontend/src/shared/lib/use-countdown.ts` | `/stats.dates`, `/stats.phase` |
-| Форма доната и мок-чекаут | `frontend/src/widgets/home-landing/ui/donate-card.tsx`, `frontend/src/features/donate/` | `POST /donations`, `POST /payments/{id}/confirm` |
+| Таймер до дедлайна и фазы | `frontend/src/widgets/home-landing/ui/hero-timer.tsx`, `frontend/src/widgets/home-landing/ui/countdown-ticker.tsx` | `/stats.dates`, `/stats.phase` |
+| Форма доната и мок-чекаут | `frontend/src/widgets/home-landing/ui/donate-card.tsx`, `frontend/src/widgets/home-landing/model/live-runtime.tsx`, `frontend/src/features/donate/` | `POST /donations`, `POST /payments/{id}/confirm` |
 | Вход в один клик | `frontend/src/features/auth/`, `frontend/src/app/enter/page.tsx` | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout` |
 | Личный кабинет | `frontend/src/widgets/profile-cabinet/`, `frontend/src/app/(app)/me/page.tsx` | `/me`, `/me/donations`, `/me/gifts/received` |
 | Публичная лента | `frontend/src/widgets/feed-view/`, `frontend/src/entities/feed/` | `GET /feed` (курсор) |
