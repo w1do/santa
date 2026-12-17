@@ -15,7 +15,7 @@ BORDER = 220
 
 RECTS = [
     ((44, 18, 258, 106), 4),
-    ((422, 90, 640, 226), 3),
+    ((420, 88, 636, 206), 3),
     ((664, 96, 1058, 389), 4),
     ((1436, 28, 1642, 96), 3),
     ((1146, 116, 1630, 472), 4),
@@ -26,6 +26,7 @@ RECTS = [
     ((1312, 810, 1635, 901), 4),
 ]
 CARD_RADIUS = 26
+POLYGONS = [([(423, 194), (507, 198), (441, 234)], 3)]
 
 DESKTOP_WIDTHS = [1672, 1280, 960]
 MOBILE_CROP = (0, 0, 1180, 941)
@@ -39,21 +40,46 @@ def pad_edge(image: Image.Image, border: int) -> Image.Image:
     return Image.fromarray(pixels)
 
 
-def blackout_rects(image: Image.Image, rects, fill: Image.Image | None = None) -> Image.Image:
+def paste_shape(image: Image.Image, box: tuple[int, int, int, int], feather: int, draw_shape, fill: Image.Image) -> None:
+    mask = Image.new("L", (box[2] - box[0], box[3] - box[1]), 0)
+    draw_shape(ImageDraw.Draw(mask), box, feather)
+    mask = mask.filter(ImageFilter.GaussianBlur(feather))
+    image.paste(fill.crop((0, 0, box[2] - box[0], box[3] - box[1])), box[:2], mask)
+
+
+def blackout_rects(image: Image.Image, rects, polygons, fill: Image.Image | None = None) -> Image.Image:
     padded = pad_edge(image, BORDER)
     padded_fill = pad_edge(fill, BORDER) if fill is not None else None
+    flat = Image.new("RGB", padded.size, PATCH_COLOR)
+    patch_source = padded_fill if padded_fill is not None else flat
+
     for (x0, y0, x1, y1), feather in rects:
         grow = feather * 3
         box = (x0 + BORDER - grow, y0 + BORDER - grow, x1 + BORDER + grow, y1 + BORDER + grow)
-        mask = Image.new("L", (box[2] - box[0], box[3] - box[1]), 0)
-        draw = ImageDraw.Draw(mask)
-        draw.rounded_rectangle((grow, grow, box[2] - box[0] - grow, box[3] - box[1] - grow), radius=CARD_RADIUS, fill=255)
-        mask = mask.filter(ImageFilter.GaussianBlur(feather))
-        if padded_fill is None:
-            patch = Image.new("RGB", (box[2] - box[0], box[3] - box[1]), PATCH_COLOR)
-        else:
-            patch = padded_fill.crop(box)
-        padded.paste(patch, box[:2], mask)
+        paste_shape(
+            padded,
+            box,
+            feather,
+            lambda mask, b, g: mask.rounded_rectangle((g, g, b[2] - b[0] - g, b[3] - b[1] - g), radius=CARD_RADIUS, fill=255),
+            patch_source,
+        )
+
+    for points, feather in polygons:
+        xs = [point[0] for point in points]
+        ys = [point[1] for point in points]
+        grow = feather * 3
+        box = (min(xs) + BORDER - grow, min(ys) + BORDER - grow, max(xs) + BORDER + grow, max(ys) + BORDER + grow)
+        paste_shape(
+            padded,
+            box,
+            feather,
+            lambda mask, b, g, shape=points: mask.polygon(
+                [(x + BORDER - b[0], y + BORDER - b[1]) for x, y in shape],
+                fill=255,
+            ),
+            patch_source,
+        )
+
     pixels = np.asarray(padded)
     return Image.fromarray(pixels[BORDER : BORDER + image.height, BORDER : BORDER + image.width])
 
@@ -110,7 +136,7 @@ def build_mask(width: int, height: int) -> Image.Image:
 
 
 def build_desktop(source: Image.Image) -> None:
-    scene = blackout_rects(source.convert("RGB"), RECTS)
+    scene = blackout_rects(source.convert("RGB"), RECTS, POLYGONS)
     for width in DESKTOP_WIDTHS:
         resized = resize_to_width(scene, width)
         limit = 180 * 1024
@@ -124,7 +150,7 @@ def build_desktop(source: Image.Image) -> None:
 def build_mobile(source: Image.Image) -> None:
     base = source.convert("RGB")
     fill = ImageEnhance.Brightness(base.filter(ImageFilter.GaussianBlur(140))).enhance(0.6)
-    scene = blackout_rects(base, RECTS, fill)
+    scene = blackout_rects(base, RECTS, POLYGONS, fill)
     cropped = scene.crop(MOBILE_CROP)
     resized = resize_to_width(cropped, MOBILE_WIDTH)
     mask = build_mask(resized.width, resized.height)

@@ -3,12 +3,15 @@ import { expect, test } from "@playwright/test";
 import { mockApi } from "./support/api";
 
 test.describe("Снимки экранов", () => {
-  test("главная 1672×941, 1440×900, 768×1024 и 390×844", async ({ page, browser }) => {
+  test("главная на контрольных размерах", async ({ page, browser }) => {
     await mockApi(page, { me: "user" });
 
     for (const [width, height] of [
       [1672, 941],
       [1440, 900],
+      [1920, 1080],
+      [1280, 1024],
+      [2560, 1080],
       [768, 1024],
     ] as const) {
       await page.setViewportSize({ width, height });

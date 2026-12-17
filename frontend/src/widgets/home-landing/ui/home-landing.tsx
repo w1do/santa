@@ -41,33 +41,12 @@ export function HomeLanding({ initialStats, initialLeaderboard, initialFeed, ini
 
   return (
     <main id="main" className={styles.page}>
+      <div className={styles.backdropFull} aria-hidden="true">
+        <ScenePicture priority={false} />
+      </div>
       <div className={styles.stage}>
         <div className={styles.backdrop}>
-          <picture>
-            <source
-              media="(min-width: 1200px)"
-              type="image/avif"
-              srcSet="/bg/scene-960.avif 960w, /bg/scene-1280.avif 1280w, /bg/scene-1672.avif 1672w"
-              sizes="100vw"
-            />
-            <source
-              media="(min-width: 1200px)"
-              type="image/webp"
-              srcSet="/bg/scene-960.webp 960w, /bg/scene-1280.webp 1280w, /bg/scene-1672.webp 1672w"
-              sizes="100vw"
-            />
-            <source type="image/avif" srcSet="/bg/scene-mobile.avif" />
-            <img
-              className={styles.backdropImage}
-              src="/bg/scene-mobile.webp"
-              alt=""
-              width={1672}
-              height={941}
-              loading="eager"
-              fetchPriority="high"
-              decoding="async"
-            />
-          </picture>
+          <ScenePicture priority />
         </div>
         <div className={styles.overlay}>
           <div className={styles.topbar}>
@@ -125,5 +104,35 @@ export function HomeLanding({ initialStats, initialLeaderboard, initialFeed, ini
         </div>
       </div>
     </main>
+  );
+}
+
+function ScenePicture({ priority }: { priority: boolean }) {
+  return (
+    <picture>
+      <source
+        media="(min-width: 1200px)"
+        type="image/avif"
+        srcSet="/bg/scene-960.avif 960w, /bg/scene-1280.avif 1280w, /bg/scene-1672.avif 1672w"
+        sizes="100vw"
+      />
+      <source
+        media="(min-width: 1200px)"
+        type="image/webp"
+        srcSet="/bg/scene-960.webp 960w, /bg/scene-1280.webp 1280w, /bg/scene-1672.webp 1672w"
+        sizes="100vw"
+      />
+      <source type="image/avif" srcSet="/bg/scene-mobile.avif" />
+      <img
+        className={styles.backdropImage}
+        src="/bg/scene-mobile.webp"
+        alt=""
+        width={1672}
+        height={941}
+        loading={priority ? "eager" : "lazy"}
+        fetchPriority={priority ? "high" : "low"}
+        decoding="async"
+      />
+    </picture>
   );
 }

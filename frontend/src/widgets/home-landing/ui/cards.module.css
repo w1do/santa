@@ -91,28 +91,25 @@
 
 .bubble {
   position: relative;
-  transform: rotate(-5deg);
+  transform: rotate(6deg);
   transform-origin: left top;
   border-radius: calc(var(--u) * 26);
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(24, 17, 14, 0.9);
   backdrop-filter: blur(14px);
-  padding: calc(var(--u) * 14) calc(var(--u) * 18) calc(var(--u) * 20);
+  padding: calc(var(--u) * 14) calc(var(--u) * 18) calc(var(--u) * 24);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
 }
 
 .bubble::after {
   content: "";
   position: absolute;
-  right: calc(var(--u) * 34);
-  bottom: calc(var(--u) * -8);
-  width: calc(var(--u) * 18);
-  height: calc(var(--u) * 18);
+  left: calc(var(--u) * 4);
+  bottom: calc(var(--u) * -40);
+  width: calc(var(--u) * 78);
+  height: calc(var(--u) * 40);
   background: rgba(24, 17, 14, 0.9);
-  border-right: 1px solid rgba(255, 255, 255, 0.12);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-  border-bottom-right-radius: calc(var(--u) * 4);
-  transform: rotate(45deg);
+  clip-path: polygon(0 0, 100% 0, 14% 100%);
 }
 
 .bubbleText {
@@ -819,10 +816,10 @@
   }
 
   .bubble::after {
-    right: 26px;
-    bottom: -7px;
-    width: 14px;
-    height: 14px;
+    left: 6px;
+    bottom: -18px;
+    width: 44px;
+    height: 18px;
   }
 
   .giftButton {
