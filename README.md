@@ -7,11 +7,10 @@
 ## Быстрый старт
 
 ```bash
-cp .env.example .env
 make up
 ```
 
-`make up` собирает образы, поднимает `postgres`, применяет миграции (`migrate`), загружает сид-демо (`seed`), запускает `backend` и ждёт `/ready`. Если `frontend/Dockerfile` ещё нет, поднимается только backend-стек.
+`make up` при отсутствии `.env` создаёт его из `.env.example` со случайным `SANTA_MCP_TOKEN`, собирает образы, поднимает `postgres`, применяет миграции (`migrate`), загружает сид-демо (`seed`), запускает `backend` и `frontend` и ждёт `/ready`. Секреты (`SANTA_MCP_TOKEN`, `POSTGRES_PASSWORD`, `SANTA_DATABASE_URL`) задаются только в `.env`, в `docker-compose.yml` их нет. Если `frontend/Dockerfile` ещё нет, поднимается только backend-стек.
 
 Адреса:
 
@@ -26,6 +25,7 @@ make up
 
 | Команда | Что делает |
 |---|---|
+| `make env` | Создать `.env` из `.env.example` со случайным `SANTA_MCP_TOKEN`, если файла нет |
 | `make up` | Сборка, запуск стека и ожидание `/ready` |
 | `make down` | Остановить стек |
 | `make logs` | Логи сервисов |
@@ -33,6 +33,7 @@ make up
 | `make lint` | ruff, ruff format --check, mypy --strict; плюс lint/typecheck frontend, если есть `frontend/package.json` |
 | `make seed` | Повторно запустить идемпотентный сид |
 | `make demo` | Прогон сценария: регистрация → донат → подтверждение → жеребьёвка → атмосфера → лента → лидерборд → фиксация → розыгрыш → выплаты |
+| `make smoke` | Чистый запуск: `down -v`, `make up`, проверка `/ready` 200, сид-данных в `/api/v1/stats` и `:3300` 200; стек остаётся поднятым |
 
 Проверки бэкенда напрямую:
 
@@ -49,6 +50,17 @@ SANTA_TEST_DATABASE_URL=postgresql+asyncpg://santa:santa@localhost:5440/santa_te
 - Демо-участники: `demo1@santa.local` … `demo15@santa.local` с никами DmitryFX, AlexGame, Katyusha, DenisAI, DevMax, Den4ik, MaxPower и др.
 - Вход без пароля: `POST /api/v1/auth/login` с `email` или `phone`.
 - MCP: заголовок `Authorization: Bearer <SANTA_MCP_TOKEN из .env>`.
+
+## CI
+
+`.github/workflows/ci.yml` (проверка синтаксиса: `uvx --from actionlint-py actionlint .github/workflows/ci.yml`):
+
+- `backend` — `uv sync --frozen`, `ruff check`, `ruff format --check`, `mypy --strict src`, `pytest -q` на сервисе `postgres:16` (база `santa_test`);
+- `frontend` — `pnpm install --frozen-lockfile`, `lint`, `typecheck`, `build`, установка Chromium Playwright, `test:ui`;
+- `lighthouse` — `make env`, `docker compose up -d --build`, ожидание `/ready` и `:3300`, затем `@lhci/cli autorun` с `frontend/lighthouserc.json`;
+- `e2e` — `bash scripts/smoke.sh` (чистый запуск стека), установка Playwright и `pnpm test:e2e` против `http://localhost:3300`.
+
+Локально те же шаги: `make lint`, `make test`, `make smoke`, `pnpm --dir frontend build && pnpm --dir frontend test:ui`, `pnpm --dir frontend exec lhci autorun`, `pnpm --dir frontend test:e2e`.
 
 ## Документация
 

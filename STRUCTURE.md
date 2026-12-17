@@ -57,8 +57,10 @@ santa/
 ├── docs/TZ.md                     # техническое задание (пишет docs-воркер)
 ├── frontend/                      # Next.js (пишет frontend-воркер)
 ├── openspec/                      # спецификация изменений
+├── scripts/smoke.sh               # чистый запуск стека и проверка сид-данных
+├── .github/workflows/ci.yml       # backend, frontend, lighthouse, e2e
 ├── docker-compose.yml             # postgres, migrate, seed, backend, frontend
-├── Makefile                       # up, down, logs, test, lint, seed, demo
+├── Makefile                       # env, up, down, logs, smoke, test, lint, seed, demo
 ├── .env.example                   # пример окружения
 ├── ARCHITECTURE.md
 ├── STRUCTURE.md

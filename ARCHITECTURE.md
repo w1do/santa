@@ -72,7 +72,7 @@ Backend — модульный монолит. Доменная логика ж�
 - Rate limiting в памяти процесса: вход/регистрация — по адресу клиента, создание донатов — по пользователю (10/час по умолчанию).
 - Админ — флаг `is_admin`; роль выдаётся контактам из `SANTA_ADMIN_CONTACTS` при старте и сидом.
 - Только параметризованные запросы SQLAlchemy; поиск и сортировки — по whitelist, `%`/`_` в поиске экранируются; лимиты и курсоры валидируются.
-- Ошибки: `{"error":{"code","message","details"}}`; traceback наружу не отдаётся, подробности — в JSON-логах structlog. Заголовки безопасности выставляются middleware, CORS — только из настроек (звёздочка запрещена валидатором).
+- Ошибки: `{"error":{"code","message","details"}}`; traceback наружу не отдаётся, подробности — в JSON-логах structlog. Заголовки безопасности выставляются middleware: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` для API-ответов (исключая `/docs`, `/redoc`, `/openapi.json`); `Strict-Transport-Security` добавляется при `SANTA_HSTS=true`. CORS — только из настроек (звёздочка запрещена валидатором).
 - Аудит: все изменения и вызовы MCP пишутся в `audit_log`; секретные поля в payload маскируются (`token`, `secret`, `password`, `csrf`).
 - MCP: `/mcp` закрыт Bearer-токеном `SANTA_MCP_TOKEN`; вызов инструмента пишет запись `mcp.<имя>`; разрушительные инструменты требуют `confirm=true` и без него возвращают `confirmation_required`.
 
@@ -99,6 +99,7 @@ Backend — модульный монолит. Доменная логика ж�
 | `SANTA_MCP_ALLOWED_HOSTS` | пусто | Проверка Host для MCP; пусто — выключена |
 | `SANTA_SESSION_TTL_DAYS` | `30` | Срок сессии |
 | `SANTA_COOKIE_SECURE` | `false` | Флаг Secure у cookie (true за TLS) |
+| `SANTA_HSTS` | `false` | Заголовок Strict-Transport-Security (max-age=31536000; includeSubDomains); включать за HTTPS |
 | `SANTA_RATE_LIMIT_AUTH_PER_MINUTE` | `30` | Лимит register/login с адреса в минуту |
 | `SANTA_RATE_LIMIT_DONATIONS_PER_HOUR` | `10` | Лимит создания донатов с аккаунта в час |
 | `SANTA_BACKGROUND_ENABLED` | `true` | Фоновая фиксация и розыгрыш |
@@ -109,6 +110,7 @@ Backend — модульный монолит. Доменная логика ж�
 | `SANTA_DEMO_ADMIN_CONTACT` | `admin@santa.local` | Контакт админа для демо-сценария |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | `santa` | Учётные данные PostgreSQL в compose |
 | `SANTA_POSTGRES_PORT`, `SANTA_BACKEND_PORT`, `SANTA_FRONTEND_PORT` | `5440`, `8300`, `3300` | Порты хоста |
+| `BACKEND_URL` | `http://backend:8000` в compose; `http://localhost:8300` по умолчанию во frontend | Внутренний адрес backend для серверного прокси frontend |
 | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` | `http://localhost:8300/api/v1`, `ws://localhost:8300/api/v1/ws` | Адреса backend для frontend |
 
 ## Запуск и сервисы compose
