@@ -10,3 +10,4 @@ node_modules/
 out/
 /648c0e58-*.png
 .DS_Store
+.memory/
