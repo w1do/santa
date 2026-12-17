@@ -117,3 +117,41 @@ async def test_stats_contract_fields(client: httpx.AsyncClient) -> None:
     assert body["phase"] == "active"
     assert set(body["dates"]) == {"donations_start", "deadline", "reveal_at", "draw_at"}
     assert body["server_time"].endswith("Z") or "+00:00" in body["server_time"]
+
+
+@pytest.mark.asyncio
+async def test_bonus_calculation_from_spec(app: FastAPI, client: httpx.AsyncClient) -> None:
+    donor = await register(client, "BonusSanta", "bonus@example.com")
+    await register(client, "BonusFriend", "bonusfriend@example.com")
+    async with app.state.ctx.session_factory() as session:
+        await session.execute(
+            insert(AtmosphereState)
+            .values(id=1, total_points=10_000.0, current_level=5)
+            .on_conflict_do_update(
+                index_elements=[AtmosphereState.id],
+                set_={"total_points": 10_000.0, "current_level": 5},
+            )
+        )
+        await session.execute(
+            update(User).where(User.id == donor["user"]["id"]).values(personal_points=1_000.0, personal_level=5)
+        )
+        await session.commit()
+    result = await donate(client, donor["session_token"], 10_000, "Проверка бонусов")
+    points_added = 1 + math.log2(100)
+    assert result["atmosphere"]["points_added"] == pytest.approx(points_added)
+    assert result["atmosphere"]["level"] == 5
+    assert result["atmosphere"]["level_up"] is False
+    expected_points = 1_000.0 + points_added
+    me = (await client.get("/api/v1/me", headers=bearer(donor["session_token"]))).json()
+    assert me["level"]["number"] == 5
+    assert me["level"]["name"] == "Тайный Санта"
+    assert me["level"]["badge"] == "Тайный Санта"
+    assert me["level"]["personal_mult"] == 1.20
+    assert me["next_level_points"] == 5_000.0
+    assert me["points"] == pytest.approx(expected_points)
+    assert me["tickets"] == pytest.approx(expected_points * 1.25 * 1.20)
+    assert me["chance"] == pytest.approx(min(1.0, 0.5 * 1.25 * 1.20))
+    stats = (await client.get("/api/v1/stats")).json()
+    assert stats["atmosphere"]["level"] == 5
+    assert stats["atmosphere"]["level_name"] == "Фейерверк"
+    assert stats["atmosphere"]["global_bonus"] == 0.25

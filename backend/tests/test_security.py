@@ -1,8 +1,10 @@
 import httpx
 import pytest
+from conftest import build_settings, reset_schema
 from pydantic import ValidationError
 from support import bearer, register
 
+from santa.main import create_app
 from santa.settings import Settings
 
 
@@ -13,6 +15,8 @@ async def test_security_headers_and_error_shapes(client: httpx.AsyncClient) -> N
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["content-security-policy"] == "default-src 'none'; frame-ancestors 'none'"
+    assert "strict-transport-security" not in response.headers
     missing = await client.get("/api/v1/unknown")
     assert missing.status_code == 404
     assert missing.json()["error"]["code"] == "not_found"
@@ -86,3 +90,18 @@ def test_settings_reject_unsafe_values() -> None:
         Settings(**base, cors_origins=["*"])
     with pytest.raises(ValidationError):
         Settings(mcp_token="short")
+
+
+@pytest.mark.asyncio
+async def test_hsts_header_enabled_by_settings() -> None:
+    settings = build_settings()
+    settings.hsts = True
+    await reset_schema(settings)
+    application = create_app(settings)
+    async with application.router.lifespan_context(application):
+        transport = httpx.ASGITransport(app=application)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http_client:
+            response = await http_client.get("/api/v1/stats")
+            assert response.status_code == 200
+            assert response.headers["strict-transport-security"] == "max-age=31536000; includeSubDomains"
+            assert response.headers["content-security-policy"] == "default-src 'none'; frame-ancestors 'none'"
