@@ -57,3 +57,21 @@ SANTA_TEST_DATABASE_URL=postgresql+asyncpg://santa:santa@localhost:5440/santa_te
 - [MAP.md](MAP.md) — где лежит каждая функция
 - [MCP.md](MCP.md) — инструменты MCP-сервера
 - `docs/TZ.md` — техническое задание
+
+## Frontend: запуск и проверки
+
+```bash
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend lint && pnpm --dir frontend typecheck
+pnpm --dir frontend build
+pnpm --dir frontend test:ui
+pnpm --dir frontend test:e2e
+```
+
+- Страницы: `/` (лендинг), `/enter` (вход в один клик), `/me` (личный кабинет), `/feed` (публичная лента), `/leaders` (три борда), `/admin` (админка; 403 — экран «Нет доступа»).
+- Для локальной разработки нужен backend на `http://localhost:8300`: `pnpm --dir frontend dev` поднимает фронт на 3000.
+- `test:ui` запускает Playwright против prod-сборки на порту 3400 с моками API через `page.route` (перед запуском нужен `build`). `test:e2e` идёт на живой стек `http://localhost:3300` и пропускает спек, если backend недоступен.
+- Вход в демо: админ `admin@santa.local`, участники `demo1@santa.local` … `demo15@santa.local` (без пароля, вкладка «Уже участвую»).
+- Переменные: `BACKEND_URL` (по умолчанию `http://localhost:8300`, в docker — `http://backend:8000`), `NEXT_PUBLIC_WS_URL`, `NEXT_PUBLIC_SITE_URL`.
+- Lighthouse: поднять прод на 3300 и выполнить `CHROME_PATH=<chrome> pnpm --dir frontend lighthouse`; бюджеты и ассерты — `frontend/lighthouserc.json`. Скриншоты экранов Playwright кладёт в `frontend/tests/screenshots/` (не коммитятся).
+- Ассеты фона пересобираются из референса скриптом `pnpm --dir frontend assets` (нужен PNG-референс в корне репозитория).

@@ -68,3 +68,22 @@ santa/
 ```
 
 Тесты бэкенда создают схему из метаданных SQLAlchemy в базе `santa_test` перед каждым тестом; продовая схема — только через Alembic.
+
+## Frontend (Next.js, `frontend/`)
+
+```
+frontend/
+├── Dockerfile                     # multi-stage, standalone, non-root, порт 3000
+├── next.config.ts                 # заголовки безопасности, output: standalone
+├── lighthouserc.json              # бюджеты Lighthouse (mobile)
+├── playwright.config.ts           # проекты ui (3400, моки) и e2e (3300, живой стек)
+├── scripts/                       # build-scene-assets.py (фон/OG), mock-api.mjs (dev-мок)
+├── public/bg/                     # AVIF/WebP сцены главной (десктоп и мобильный кроп), og.jpg
+├── tests/                         # Playwright-спеки, фикстуры API, support/api.ts
+└── src/
+    ├── app/                       # layout, провайдеры, страницы /, /enter, /me, /feed, /leaders, /admin, API-прокси
+    ├── widgets/                   # home-landing, app-shell, atmosphere-banner, profile-cabinet, feed-view, leaders-view
+    ├── features/                  # auth (вход, guards), donate (диалог и мок-чекаут), admin (панели)
+    ├── entities/                  # user, stats, leaderboard, feed, donation: типы, API, хуки, карточки
+    └── shared/                    # api (клиент, query-ключи, серверный fetch), ws (live-provider), ui, lib
+```

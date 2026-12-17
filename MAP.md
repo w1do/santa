@@ -60,3 +60,21 @@
 | Инъекции, CORS, заголовки, настройки | `tests/test_security.py` |
 | Отключение модулей | `tests/test_modules.py` |
 | Сид-демо | `tests/test_seed.py` |
+
+## Frontend: где что лежит
+
+| Функция | Где | API |
+|---|---|---|
+| Лендинг 1:1 по референсу | `frontend/src/widgets/home-landing/`, фон `frontend/public/bg/`, скрипт `frontend/scripts/build-scene-assets.py` | SSR `/stats`, `/leaderboard?board=amount&limit=5`, `/feed?limit=3` |
+| Таймер до дедлайна и фазы | `frontend/src/widgets/home-landing/ui/hero-timer.tsx`, `frontend/src/shared/lib/use-countdown.ts` | `/stats.dates`, `/stats.phase` |
+| Форма доната и мок-чекаут | `frontend/src/widgets/home-landing/ui/donate-card.tsx`, `frontend/src/features/donate/` | `POST /donations`, `POST /payments/{id}/confirm` |
+| Вход в один клик | `frontend/src/features/auth/`, `frontend/src/app/enter/page.tsx` | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout` |
+| Личный кабинет | `frontend/src/widgets/profile-cabinet/`, `frontend/src/app/(app)/me/page.tsx` | `/me`, `/me/donations`, `/me/gifts/received` |
+| Публичная лента | `frontend/src/widgets/feed-view/`, `frontend/src/entities/feed/` | `GET /feed` (курсор) |
+| Лидерборд и три борда | `frontend/src/widgets/leaders-view/`, `frontend/src/entities/leaderboard/` | `GET /leaderboard?board=…` |
+| Админка | `frontend/src/features/admin/`, `frontend/src/app/(app)/admin/page.tsx` | `/admin/users`, `/admin/donations`, `/admin/config`, `/admin/results/freeze`, `/admin/draw`, `/admin/payouts`, `/admin/audit` |
+| WebSocket и баннер уровня | `frontend/src/shared/ws/live-provider.tsx`, `frontend/src/shared/ui/level-up-banner.tsx` | WS `NEXT_PUBLIC_WS_URL` |
+| Прокси `/api/v1` | `frontend/src/app/api/v1/[...path]/route.ts` | `BACKEND_URL` |
+| UI-тесты | `frontend/tests/*.spec.ts`, моки `frontend/tests/support/api.ts`, фикстуры `frontend/tests/fixtures/` | `page.route` |
+
+Тесты frontend: `home.spec.ts`, `enter.spec.ts`, `donate.spec.ts`, `me.spec.ts`, `feed.spec.ts`, `leaders.spec.ts`, `admin.spec.ts`, `screenshots.spec.ts` и `e2e.spec.ts` (метка `@e2e`, живой стек).

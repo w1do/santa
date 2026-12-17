@@ -121,4 +121,12 @@ Backend — модульный монолит. Доменная логика ж�
 
 ## Frontend
 
-Frontend-воркер дополняет этот раздел. Контракт: REST `/api/v1`, WebSocket `/api/v1/ws`, cookie-сессия + `X-CSRF-Token` или Bearer.
+Next.js 16 (App Router) + React 19 + TypeScript strict + TanStack Query 5 + Tailwind CSS 4. shadcn-примитивы на Radix (диалог, вкладки) используются только во внутренних экранах, на главной — нативные `<dialog>` и серверные компоненты. Структура FSD: `src/app` (роуты и провайдеры), `src/widgets` (главная, оболочка кабинета, лента, лидеры, ЛК), `src/features` (вход, донат, админка), `src/entities` (пользователь, статистика, лидерборд, лента, донаты), `src/shared` (API-клиент, WebSocket, UI, утилиты).
+
+Поток данных: серверные компоненты страниц читают `/stats`, `/leaderboard`, `/feed` и `/me` (по cookie `santa_session`) напрямую из `BACKEND_URL` и отдают данные островам как `initialData`; дальше TanStack Query держит кеш, а WebSocket-провайдер (`NEXT_PUBLIC_WS_URL`, по умолчанию `ws://localhost:8300/api/v1/ws`) обновляет кеш сообщениями `hello`/`online`/`stats`/`leaderboard`/`feed`/`atmosphere_level` и переподключается с backoff. Пока сокет не подключён, запросы опрашиваются по `refetchInterval` (15–20 с). Событие `atmosphere_level` показывает глобальный баннер (aria-live).
+
+Браузер ходит на тот же origin: `/api/v1/*` обрабатывает Route Handler `src/app/api/v1/[...path]/route.ts`, который проксирует запрос в `BACKEND_URL` и пробрасывает `cookie`, `set-cookie` и `X-CSRF-Token`. Поэтому `BACKEND_URL` задаётся в рантайме, а не на этапе сборки; в compose это `http://backend:8000` (внутренний порт backend-контейнера). Cookie сессии httpOnly, CSRF-токен читается из cookie `santa_csrf`; для мутаций клиент добавляет заголовок.
+
+Деньги приходят в копейках и форматируются в рубли; даты UTC показываются в локальном времени браузера (`LocalDateTime`). Аватары — детерминированные SVG по `avatar_seed`, иконки — собственные инлайн-SVG. Главная — серверный лендинг с CSS-модулями, клиентские острова только у таймера, формы доната, лидерборда, ленты, онлайна и кнопки входа; фон — AVIF/WebP из `public/bg` (скрипт `scripts/build-scene-assets.py`), шрифты Manrope и Caveat через `next/font`.
+
+Переменные окружения: `BACKEND_URL` (по умолчанию `http://localhost:8300`, в compose `http://backend:8000`), `NEXT_PUBLIC_WS_URL`, `NEXT_PUBLIC_SITE_URL` (canonical, OG, sitemap). Тесты — Playwright с моками `page.route` и отдельным `@e2e`-спеком против живого стека; Lighthouse-бюджеты — `frontend/lighthouserc.json`.
