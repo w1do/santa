@@ -7,12 +7,16 @@ x-logging: &default-logging
     max-file: "3"
 
 x-backend-env: &backend-env
-  SANTA_DATABASE_URL: ${SANTA_DATABASE_URL:-postgresql+asyncpg://santa:santa@postgres:5432/santa}
-  SANTA_MCP_TOKEN: ${SANTA_MCP_TOKEN:-santa-mcp-token-change-me-0123456789}
+  SANTA_DATABASE_URL: "${SANTA_DATABASE_URL:?SANTA_DATABASE_URL не задан: скопируйте .env.example в .env}"
+  SANTA_DATABASE_ECHO: ${SANTA_DATABASE_ECHO:-false}
+  SANTA_MCP_TOKEN: "${SANTA_MCP_TOKEN:?SANTA_MCP_TOKEN не задан: скопируйте .env.example в .env}"
   SANTA_ADMIN_CONTACTS: ${SANTA_ADMIN_CONTACTS:-admin@santa.local}
   SANTA_ENABLED_MODULES: ${SANTA_ENABLED_MODULES:-accounts,payments,donations,atmosphere,audit,feed,leaderboard,prizes,admin,realtime}
   SANTA_CORS_ORIGINS: ${SANTA_CORS_ORIGINS:-http://localhost:3300}
+  SANTA_MCP_ALLOWED_HOSTS: ${SANTA_MCP_ALLOWED_HOSTS:-}
+  SANTA_SESSION_TTL_DAYS: ${SANTA_SESSION_TTL_DAYS:-30}
   SANTA_COOKIE_SECURE: ${SANTA_COOKIE_SECURE:-false}
+  SANTA_HSTS: ${SANTA_HSTS:-false}
   SANTA_RATE_LIMIT_AUTH_PER_MINUTE: ${SANTA_RATE_LIMIT_AUTH_PER_MINUTE:-30}
   SANTA_RATE_LIMIT_DONATIONS_PER_HOUR: ${SANTA_RATE_LIMIT_DONATIONS_PER_HOUR:-10}
   SANTA_BACKGROUND_ENABLED: ${SANTA_BACKGROUND_ENABLED:-true}
@@ -31,15 +35,15 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-santa}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-santa}
-      POSTGRES_DB: ${POSTGRES_DB:-santa}
+      POSTGRES_USER: "${POSTGRES_USER:?POSTGRES_USER не задан: скопируйте .env.example в .env}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD не задан: скопируйте .env.example в .env}"
+      POSTGRES_DB: "${POSTGRES_DB:?POSTGRES_DB не задан: скопируйте .env.example в .env}"
     ports:
       - "${SANTA_POSTGRES_PORT:-5440}:5432"
     volumes:
       - santa_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-santa} -d ${POSTGRES_DB:-santa}"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
       retries: 10
