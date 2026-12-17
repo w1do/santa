@@ -56,7 +56,7 @@ export function DonateDialogHost() {
         title: "Спасибо! Подарок отправлен",
         description:
           result.atmosphere.points_added > 0
-            ? `Атмосфера получила +${result.atmosphere.points_added} очков`
+            ? `Атмосфера получила +${result.atmosphere.points_added.toLocaleString("ru-RU", { maximumFractionDigits: 1 })} очков`
             : "Донат принят, подарок уже участвует в жеребьёвке",
         tone: "success",
       });
