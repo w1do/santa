@@ -1,0 +1,23 @@
+{
+  "id": 1,
+  "public_id": "1",
+  "nickname": "AdminSanta",
+  "avatar_seed": "admin-santa",
+  "is_admin": true,
+  "is_blocked": false,
+  "level": {
+    "number": 6,
+    "name": "Хранитель чудес",
+    "badge": "Хранитель чудес",
+    "personal_mult": 1.25
+  },
+  "points": 1420,
+  "next_level_points": 2000,
+  "tickets": 210,
+  "chance": 0.9,
+  "totals": {
+    "donated_minor": 980000,
+    "gifts_sent": 18,
+    "gifts_received": 6
+  }
+}

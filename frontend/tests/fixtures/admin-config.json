@@ -1,0 +1,9 @@
+{
+  "donations_start": "2026-12-01T00:00:00Z",
+  "deadline": "2027-01-11T23:59:00Z",
+  "reveal_at": "2027-01-12T00:00:00Z",
+  "draw_at": "2027-01-12T00:10:00Z",
+  "prize_fund_share": 0.3,
+  "goal_minor": 100000000,
+  "min_donation_minor": 10000
+}

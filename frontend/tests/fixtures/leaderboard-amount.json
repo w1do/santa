@@ -1,0 +1,55 @@
+{
+  "board": "amount",
+  "frozen": false,
+  "frozen_at": null,
+  "items": [
+    {
+      "rank": 1,
+      "user": { "nickname": "DmitryFX", "public_id": "101", "avatar_seed": "dmitry-fx", "badge": "Маг подарков", "level": 5 },
+      "total_minor": 5000000,
+      "gifts_count": 12,
+      "unique_recipients": 9,
+      "santa_index": 45000000
+    },
+    {
+      "rank": 2,
+      "user": { "nickname": "AlexGame", "public_id": "102", "avatar_seed": "alex-game", "badge": "Тёплый друг", "level": 4 },
+      "total_minor": 3500000,
+      "gifts_count": 10,
+      "unique_recipients": 8,
+      "santa_index": 28000000
+    },
+    {
+      "rank": 3,
+      "user": { "nickname": "Katyusha", "public_id": "103", "avatar_seed": "katyusha", "badge": "Искра", "level": 3 },
+      "total_minor": 2800000,
+      "gifts_count": 8,
+      "unique_recipients": 7,
+      "santa_index": 19600000
+    },
+    {
+      "rank": 4,
+      "user": { "nickname": "DenisAI", "public_id": "104", "avatar_seed": "denis-ai", "badge": "Искра", "level": 3 },
+      "total_minor": 2450000,
+      "gifts_count": 7,
+      "unique_recipients": 6,
+      "santa_index": 14700000
+    },
+    {
+      "rank": 5,
+      "user": { "nickname": "DevMax", "public_id": "105", "avatar_seed": "dev-max", "badge": "Новичок", "level": 2 },
+      "total_minor": 2000000,
+      "gifts_count": 6,
+      "unique_recipients": 5,
+      "santa_index": 10000000
+    },
+    {
+      "rank": 6,
+      "user": { "nickname": "SnowFox", "public_id": "482", "avatar_seed": "snowfox-482", "badge": "Тёплый друг", "level": 3 },
+      "total_minor": 1500000,
+      "gifts_count": 4,
+      "unique_recipients": 4,
+      "santa_index": 6000000
+    }
+  ]
+}

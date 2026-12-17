@@ -1,0 +1,29 @@
+{
+  "items": [
+    {
+      "id": 482,
+      "public_id": "482",
+      "nickname": "SnowFox",
+      "avatar_seed": "snowfox-482",
+      "email": "snowfox@example.com",
+      "phone": null,
+      "is_admin": false,
+      "is_blocked": false,
+      "points": 120,
+      "created_at": "2026-12-02T10:00:00Z"
+    },
+    {
+      "id": 483,
+      "public_id": "483",
+      "nickname": "MistakeMaker",
+      "avatar_seed": "mistake-maker",
+      "email": null,
+      "phone": "+79990001122",
+      "is_admin": false,
+      "is_blocked": true,
+      "points": 12,
+      "created_at": "2026-12-03T11:00:00Z"
+    }
+  ],
+  "next_cursor": null
+}

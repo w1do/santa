@@ -1,0 +1,23 @@
+{
+  "board": "santa_index",
+  "frozen": true,
+  "frozen_at": "2027-01-11T23:59:00Z",
+  "items": [
+    {
+      "rank": 1,
+      "user": { "nickname": "AlexGame", "public_id": "102", "avatar_seed": "alex-game", "badge": "Тёплый друг", "level": 4 },
+      "total_minor": 3500000,
+      "gifts_count": 10,
+      "unique_recipients": 8,
+      "santa_index": 28000000
+    },
+    {
+      "rank": 2,
+      "user": { "nickname": "DmitryFX", "public_id": "101", "avatar_seed": "dmitry-fx", "badge": "Маг подарков", "level": 5 },
+      "total_minor": 5000000,
+      "gifts_count": 12,
+      "unique_recipients": 9,
+      "santa_index": 45000000
+    }
+  ]
+}

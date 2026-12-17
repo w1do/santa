@@ -1,0 +1,13 @@
+{
+  "items": [
+    {
+      "id": 21,
+      "donor": { "nickname": "Katyusha", "public_id": "103", "avatar_seed": "katyusha", "level": 3, "badge": "Искра" },
+      "recipient": { "nickname": "MaxPower", "public_id": "201", "avatar_seed": "max-power" },
+      "amount_minor": 100000,
+      "message": "Пусть сбудется мечта!",
+      "created_at": "2026-12-16T12:20:00Z"
+    }
+  ],
+  "next_cursor": null
+}

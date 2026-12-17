@@ -1,0 +1,12 @@
+{
+  "items": [
+    {
+      "id": 7001,
+      "amount_minor": 120000,
+      "message": "Тёплых праздников!",
+      "created_at": "2026-12-16T14:00:00Z",
+      "donor": null
+    }
+  ],
+  "next_cursor": null
+}

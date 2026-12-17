@@ -1,0 +1,25 @@
+{
+  "items": [
+    {
+      "id": 900,
+      "amount_minor": 500000,
+      "message": "С наступающим!",
+      "points": 9,
+      "status": "succeeded",
+      "created_at": "2026-12-17T12:00:00Z",
+      "user": { "id": 482, "nickname": "SnowFox", "public_id": "482" },
+      "gift": { "id": 9100, "status": "assigned" }
+    },
+    {
+      "id": 899,
+      "amount_minor": 100000,
+      "message": null,
+      "points": 7,
+      "status": "succeeded",
+      "created_at": "2026-12-16T09:00:00Z",
+      "user": { "id": 483, "nickname": "MistakeMaker", "public_id": "483" },
+      "gift": { "id": 9099, "status": "unassigned" }
+    }
+  ],
+  "next_cursor": null
+}

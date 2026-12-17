@@ -1,0 +1,23 @@
+{
+  "id": 482,
+  "public_id": "482",
+  "nickname": "SnowFox",
+  "avatar_seed": "snowfox-482",
+  "is_admin": false,
+  "is_blocked": false,
+  "level": {
+    "number": 3,
+    "name": "Тёплый друг",
+    "badge": "Тёплый друг",
+    "personal_mult": 1.1
+  },
+  "points": 120,
+  "next_level_points": 200,
+  "tickets": 14,
+  "chance": 0.042,
+  "totals": {
+    "donated_minor": 150000,
+    "gifts_sent": 4,
+    "gifts_received": 1
+  }
+}

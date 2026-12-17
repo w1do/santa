@@ -1,0 +1,29 @@
+{
+  "items": [
+    {
+      "id": 1,
+      "donor": { "nickname": "AlexGame", "public_id": "102", "avatar_seed": "alex-game", "level": 4, "badge": "Тёплый друг" },
+      "recipient": null,
+      "amount_minor": 150000,
+      "message": "С наступающим!",
+      "created_at": "2026-12-17T18:10:00Z"
+    },
+    {
+      "id": 2,
+      "donor": { "nickname": "DmitryFX", "public_id": "101", "avatar_seed": "dmitry-fx", "level": 5, "badge": "Маг подарков" },
+      "recipient": null,
+      "amount_minor": 250000,
+      "message": "От души!",
+      "created_at": "2026-12-17T17:40:00Z"
+    },
+    {
+      "id": 3,
+      "donor": { "nickname": "Katyusha", "public_id": "103", "avatar_seed": "katyusha", "level": 3, "badge": "Искра" },
+      "recipient": null,
+      "amount_minor": 100000,
+      "message": "Пусть сбудется мечта!",
+      "created_at": "2026-12-17T16:20:00Z"
+    }
+  ],
+  "next_cursor": null
+}
