@@ -13,9 +13,8 @@ ENV PATH="/app/.venv/bin:$PATH"
 WORKDIR /app
 RUN useradd --create-home --uid 10001 santa
 COPY --from=builder /app/.venv /app/.venv
-COPY --from=builder /app/src /app/src
-COPY alembic.ini ./
-COPY alembic ./alembic
+COPY --chown=santa:santa alembic.ini ./
+COPY --chown=santa:santa alembic ./alembic
 USER santa
 EXPOSE 8000
 CMD ["uvicorn", "santa.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

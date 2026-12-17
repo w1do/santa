@@ -17,6 +17,7 @@ from santa.core.schemas import LevelView, MeView, TotalsView
 from santa.core.security import hash_token, new_avatar_seed, new_csrf_token, new_token
 from santa.core.time import utcnow
 from santa.models import AuthSession, Donation, Gift, User
+from santa.modules.accounts.schemas import clean_email, clean_nickname, clean_phone
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,17 @@ class AccountService:
         email: str | None,
         phone: str | None,
     ) -> AuthResult:
+        try:
+            cleaned_nickname = clean_nickname(nickname)
+            cleaned_email = clean_email(email)
+            cleaned_phone = clean_phone(phone)
+        except ValueError as error:
+            raise AppError("validation_failed", str(error), 422) from error
+        if cleaned_email is None and cleaned_phone is None:
+            raise AppError("validation_failed", "Нужен email или телефон", 422)
+        nickname = cleaned_nickname
+        email = cleaned_email
+        phone = cleaned_phone
         await self._ensure_free(session, nickname, email, phone)
         user = User(
             public_id=f"pending-{uuid4().hex[:16]}",
