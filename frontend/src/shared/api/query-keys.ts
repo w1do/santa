@@ -1,0 +1,17 @@
+export const queryKeys = {
+  me: ["me"] as const,
+  stats: ["stats"] as const,
+  leaderboard: (board: string, limit: number) => ["leaderboard", board, limit] as const,
+  leaderboardPrefix: ["leaderboard"] as const,
+  feedLatest: (limit: number) => ["feed", "latest", limit] as const,
+  feedInfinite: (limit: number) => ["feed", "infinite", limit] as const,
+  feedPrefix: ["feed"] as const,
+  myDonations: ["me", "donations"] as const,
+  myGifts: ["me", "gifts"] as const,
+  adminUsers: (search: string) => ["admin", "users", search] as const,
+  adminDonations: ["admin", "donations"] as const,
+  adminConfig: ["admin", "config"] as const,
+  adminPayouts: ["admin", "payouts"] as const,
+  adminAudit: ["admin", "audit"] as const,
+  adminPrefix: ["admin"] as const,
+};

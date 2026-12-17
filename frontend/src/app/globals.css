@@ -1,0 +1,186 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@theme inline {
+  --font-sans: var(--font-manrope), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-hand: var(--font-caveat), "Segoe Script", cursive;
+  --color-night: #0e0907;
+  --color-panel: #17100d;
+  --color-panel-2: #1b1310;
+  --color-ink: #fff7ef;
+  --color-muted: #cfc3b8;
+  --color-faint: #9c8f84;
+  --color-gold: #f6c343;
+  --color-gold-deep: #f0a830;
+  --color-ember: #ff6a55;
+  --color-online: #35e07a;
+  --color-danger: #ff8a7a;
+  --color-line: rgba(255, 255, 255, 0.1);
+  --color-line-strong: rgba(255, 255, 255, 0.18);
+}
+
+:root {
+  color-scheme: dark;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-line);
+  }
+
+  html {
+    background-color: var(--color-night);
+  }
+
+  body {
+    min-height: 100dvh;
+    background-color: var(--color-night);
+    background-image:
+      radial-gradient(900px 600px at 12% -8%, rgba(246, 195, 67, 0.1), transparent 60%),
+      radial-gradient(800px 520px at 100% 0%, rgba(255, 106, 85, 0.07), transparent 55%);
+    background-attachment: fixed;
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  ::selection {
+    background: rgba(246, 195, 67, 0.32);
+  }
+
+  button,
+  [role="button"],
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@utility glass {
+  background: linear-gradient(180deg, rgba(42, 29, 23, 0.86), rgba(22, 15, 12, 0.9));
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(18px) saturate(120%);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.32);
+}
+
+@utility glass-soft {
+  background: linear-gradient(180deg, rgba(38, 27, 22, 0.72), rgba(20, 14, 11, 0.78));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(14px) saturate(115%);
+}
+
+@utility gold-button {
+  background: linear-gradient(180deg, #ffd866 0%, #f6c343 42%, #f0a830 100%);
+  color: #2b1b08;
+  box-shadow: 0 10px 26px rgba(240, 168, 48, 0.28);
+  transition: filter 0.16s ease, transform 0.16s ease;
+}
+
+@utility gold-button-hover {
+  filter: brightness(1.06);
+}
+
+@utility field {
+  width: 100%;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--color-ink);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+@utility field-hover {
+  border-color: rgba(246, 195, 67, 0.55);
+  background: rgba(0, 0, 0, 0.36);
+}
+
+@utility scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.skip-link {
+  position: fixed;
+  left: 16px;
+  top: -80px;
+  z-index: 100;
+  border-radius: 14px;
+  background: var(--color-gold);
+  color: #2b1b08;
+  padding: 10px 18px;
+  font-weight: 700;
+  transition: top 0.16s ease;
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+dialog.site-modal {
+  width: min(92vw, 470px);
+  max-height: min(90dvh, 760px);
+  overflow-y: auto;
+  margin: auto;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 26px;
+  background: linear-gradient(180deg, rgba(38, 26, 21, 0.97), rgba(19, 13, 10, 0.98));
+  color: var(--color-ink);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+}
+
+dialog.site-modal::backdrop {
+  background: rgba(6, 4, 3, 0.72);
+  backdrop-filter: blur(5px);
+}
+
+dialog.site-modal[open] {
+  animation: modal-enter 0.18s ease-out;
+}
+
+@keyframes modal-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.toast-enter {
+  animation: toast-enter 0.22s ease-out;
+}
+
+@keyframes toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
