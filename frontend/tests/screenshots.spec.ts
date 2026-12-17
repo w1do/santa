@@ -3,13 +3,21 @@ import { expect, test } from "@playwright/test";
 import { mockApi } from "./support/api";
 
 test.describe("Снимки экранов", () => {
-  test("главная 1672×941 и 390×844", async ({ page, browser }) => {
+  test("главная 1672×941, 1440×900, 768×1024 и 390×844", async ({ page, browser }) => {
     await mockApi(page, { me: "user" });
-    await page.setViewportSize({ width: 1672, height: 941 });
-    await page.goto("/");
-    await expect(page.getByRole("region", { name: "Лидеры" }).getByText("DmitryFX")).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: "tests/screenshots/home-1672x941.png" });
+
+    for (const [width, height] of [
+      [1672, 941],
+      [1440, 900],
+      [768, 1024],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto("/");
+      await expect(page.getByRole("region", { name: "Лидеры" }).getByText("DmitryFX")).toBeVisible();
+      await expect(page.getByRole("link", { name: /Личный кабинет/ })).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: `tests/screenshots/home-${width}x${height}.png` });
+    }
 
     const mobile = await browser.newPage({
       viewport: { width: 390, height: 844 },
@@ -19,6 +27,7 @@ test.describe("Снимки экранов", () => {
     await mockApi(mobile, { me: "user" });
     await mobile.goto("/");
     await expect(mobile.getByRole("region", { name: "Лидеры" }).getByText("DmitryFX")).toBeVisible();
+    await expect(mobile.getByRole("link", { name: /Личный кабинет/ })).toBeVisible();
     await mobile.evaluate(() => document.fonts.ready);
     await mobile.screenshot({ path: "tests/screenshots/home-390x844.png" });
     await mobile.screenshot({ path: "tests/screenshots/home-390x844-full.png", fullPage: true });

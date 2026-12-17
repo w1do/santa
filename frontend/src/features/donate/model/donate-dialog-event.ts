@@ -4,6 +4,16 @@ export interface DonateDialogDetail {
   amountMinor?: number;
 }
 
-export function openDonateDialog(detail: DonateDialogDetail = {}) {
-  window.dispatchEvent(new CustomEvent<DonateDialogDetail>(OPEN_DONATE_EVENT, { detail }));
+let pendingDetail: DonateDialogDetail | null = null;
+
+export function setPendingDonate(detail: DonateDialogDetail) {
+  pendingDetail = detail;
+}
+
+export function takePendingDonate() {
+  const detail = pendingDetail;
+
+  pendingDetail = null;
+
+  return detail;
 }

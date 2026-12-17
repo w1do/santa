@@ -3,7 +3,8 @@
 import type { ReactNode } from "react";
 
 import type { Stats } from "@/entities/stats/model/types";
-import { clampProgress, useStats } from "@/entities/stats/model/use-stats";
+import { clampProgress } from "@/entities/stats/model/progress";
+import { useStats } from "@/entities/stats/model/use-stats";
 import { formatInteger, formatPercent } from "@/shared/lib/format";
 import { Badge } from "@/shared/ui/badge";
 import { ErrorState } from "@/shared/ui/error-state";

@@ -48,6 +48,10 @@
   pointer-events: auto;
 }
 
+.slot {
+  display: contents;
+}
+
 .topbar {
   position: absolute;
   inset: 0;

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { AppProviders } from "@/app/providers";
 import { AuthForm } from "@/features/auth/ui/auth-form";
 import { GiftIcon } from "@/shared/ui/icons";
 import { Skeleton } from "@/shared/ui/skeleton";
@@ -34,18 +35,20 @@ export default function EnterPage() {
         <p className="mt-2 text-sm leading-relaxed text-muted">
           Придумайте ник и оставьте email или телефон. Этого достаточно, чтобы участвовать, дарить и получать сюрпризы.
         </p>
-        <Suspense
-          fallback={
-            <div className="mt-5 space-y-3" aria-hidden="true">
-              <Skeleton className="h-12 rounded-full" />
-              <Skeleton className="h-12 rounded-2xl" />
-              <Skeleton className="h-12 rounded-2xl" />
-              <Skeleton className="h-12 rounded-full" />
-            </div>
-          }
-        >
-          <AuthForm />
-        </Suspense>
+        <AppProviders>
+          <Suspense
+            fallback={
+              <div className="mt-5 space-y-3" aria-hidden="true">
+                <Skeleton className="h-12 rounded-full" />
+                <Skeleton className="h-12 rounded-2xl" />
+                <Skeleton className="h-12 rounded-2xl" />
+                <Skeleton className="h-12 rounded-full" />
+              </div>
+            }
+          >
+            <AuthForm />
+          </Suspense>
+        </AppProviders>
       </section>
 
       <p className="mt-5 max-w-sm text-center text-[11px] leading-relaxed text-faint">

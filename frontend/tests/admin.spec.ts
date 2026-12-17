@@ -91,11 +91,13 @@ test.describe("Админка", () => {
     await page.getByRole("button", { name: "Зафиксировать результаты" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Зафиксировать" }).click();
     await expect(page.getByText("Результаты зафиксированы")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(api.countRequests("POST", "/admin/results/freeze")).toBe(1);
 
     await page.getByRole("button", { name: "Провести розыгрыш" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Провести розыгрыш" }).click();
     await expect(page.getByText("Розыгрыш проведён")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(api.countRequests("POST", "/admin/draw")).toBe(1);
 
     await page.getByRole("button", { name: "Провести розыгрыш" }).click();

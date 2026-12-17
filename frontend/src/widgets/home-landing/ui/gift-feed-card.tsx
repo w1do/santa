@@ -1,21 +1,18 @@
-"use client";
-
 import Link from "next/link";
 
-import { useLatestFeed } from "@/entities/feed/model/use-feed";
 import type { FeedPage } from "@/entities/feed/model/types";
 import { Avatar } from "@/entities/user/ui/avatar";
-import { getErrorMessage } from "@/shared/api/client";
 import { ArrowRightIcon, GiftIcon } from "@/shared/ui/icons";
 
 import styles from "./cards.module.css";
 
 interface GiftFeedCardProps {
-  initialFeed: FeedPage | null;
+  data: FeedPage | null;
+  errorMessage?: string;
+  onRetry?: () => void;
 }
 
-export function GiftFeedCard({ initialFeed }: GiftFeedCardProps) {
-  const { data, isPending, isError, error, refetch } = useLatestFeed(3, initialFeed);
+export function HomeGiftFeedCard({ data, errorMessage, onRetry }: GiftFeedCardProps) {
   const items = data?.items.slice(0, 3) ?? [];
 
   return (
@@ -25,24 +22,26 @@ export function GiftFeedCard({ initialFeed }: GiftFeedCardProps) {
         <h2 id="home-feed-title" className={styles.feedTitle}>
           Кто кому подарил?
         </h2>
-        <Link href="/feed" className={styles.headLink}>
+        <Link href="/feed" prefetch={false} className={styles.headLink}>
           Все подарки
           <ArrowRightIcon className={styles.headLinkIcon} />
         </Link>
       </div>
-      {isPending ? (
+      {errorMessage ? (
+        <p className={styles.errorNote} role="alert">
+          {errorMessage}
+          {onRetry ? (
+            <button type="button" className={styles.retryButton} onClick={onRetry}>
+              Повторить
+            </button>
+          ) : null}
+        </p>
+      ) : !data ? (
         <div className={styles.loadingRows} aria-hidden="true">
           <div className={styles.loadingRow} />
           <div className={styles.loadingRow} />
           <div className={styles.loadingRow} />
         </div>
-      ) : isError ? (
-        <p className={styles.errorNote} role="alert">
-          {getErrorMessage(error, "Не удалось загрузить ленту")}
-          <button type="button" className={styles.retryButton} onClick={() => refetch()}>
-            Повторить
-          </button>
-        </p>
       ) : items.length === 0 ? (
         <p className={styles.emptyNote}>Подарков пока нет. Сделайте первый — и он появится здесь.</p>
       ) : (

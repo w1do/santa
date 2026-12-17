@@ -1,32 +1,55 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { useState, type ReactNode } from "react";
 
-import type { Me } from "@/entities/user/model/types";
-import { useMe } from "@/entities/user/model/use-me";
-import { openDonateDialog } from "@/features/donate/model/donate-dialog-event";
-import { ChevronRightIcon, GiftIcon } from "@/shared/ui/icons";
+import { openHomeDonate } from "../model/open-donate";
 
-import styles from "./cards.module.css";
+interface GiftButtonProps {
+  anonymous: boolean;
+  className?: string;
+  errorClassName?: string;
+  children: ReactNode;
+}
 
-export function GiftButton({ initialUser }: { initialUser?: Me | null }) {
+export function GiftButton({ anonymous, className, errorClassName, children }: GiftButtonProps) {
   const router = useRouter();
-  const { data: user, isPending } = useMe(initialUser);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
 
-  const handleClick = () => {
-    if (!user) {
+  const handleClick = async () => {
+    setError(null);
+
+    if (anonymous) {
       router.push("/enter?next=/");
       return;
     }
 
-    openDonateDialog();
+    setPending(true);
+
+    try {
+      await openHomeDonate();
+    } catch (loadError) {
+      if (!(loadError instanceof Error)) {
+        throw loadError;
+      }
+
+      setError("Не удалось открыть форму доната. Проверьте подключение и попробуйте ещё раз");
+    } finally {
+      setPending(false);
+    }
   };
 
   return (
-    <button type="button" className={styles.giftButton} onClick={handleClick} disabled={isPending}>
-      <GiftIcon className={styles.giftButtonIcon} />
-      Подарить сюрприз
-      <ChevronRightIcon className={styles.giftButtonChevron} />
-    </button>
+    <>
+      <button type="button" className={className} onClick={handleClick} disabled={pending}>
+        {children}
+      </button>
+      {error ? (
+        <p className={errorClassName} role="alert">
+          {error}
+        </p>
+      ) : null}
+    </>
   );
 }

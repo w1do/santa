@@ -4,11 +4,16 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState, type FormEvent } from "react";
 
 import { confirmPayment, submitDonation, type ConfirmPaymentResult, type DonationOutcome } from "@/features/donate/api/donations";
-import { OPEN_DONATE_EVENT, type DonateDialogDetail } from "@/features/donate/model/donate-dialog-event";
+import {
+  OPEN_DONATE_EVENT,
+  takePendingDonate,
+  type DonateDialogDetail,
+} from "@/features/donate/model/donate-dialog-event";
 import { useStats } from "@/entities/stats/model/use-stats";
 import { getErrorMessage } from "@/shared/api/client";
 import { queryKeys } from "@/shared/api/query-keys";
-import { formatMoney, parseRublesToMinor } from "@/shared/lib/format";
+import { parseRublesToMinor } from "@/shared/lib/amount";
+import { formatMoney } from "@/shared/lib/format";
 import { announceLevelUp } from "@/shared/lib/level-up";
 import { toast } from "@/shared/lib/notify";
 import { Button } from "@/shared/ui/button";
@@ -66,16 +71,22 @@ export function DonateDialogHost() {
   });
 
   useEffect(() => {
-    const onOpen = (event: Event) => {
-      const detail = (event as CustomEvent<DonateDialogDetail>).detail;
-
+    const applyDetail = (detail: DonateDialogDetail) => {
       setView("form");
       setFieldError(null);
       setMessage("");
-      setAmountInput(detail?.amountMinor ? String(Math.round(detail.amountMinor / 100)) : "");
+      setAmountInput(detail.amountMinor ? String(Math.round(detail.amountMinor / 100)) : "");
       payment.reset();
       setOpen(true);
     };
+
+    const pendingDetail = takePendingDonate();
+
+    if (pendingDetail) {
+      applyDetail(pendingDetail);
+    }
+
+    const onOpen = (event: Event) => applyDetail((event as CustomEvent<DonateDialogDetail>).detail);
 
     window.addEventListener(OPEN_DONATE_EVENT, onOpen);
 

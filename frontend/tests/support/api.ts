@@ -63,13 +63,16 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   let nextPayment = 1;
   let drawCount = 0;
 
-  if (mode === "anonymous") {
-    await page.context().clearCookies();
-  } else {
-    await page.context().addCookies([
+  const grantSession = () =>
+    page.context().addCookies([
       { name: "santa_session", value: "test-session", domain: "localhost", path: "/" },
       { name: "santa_csrf", value: "test-csrf", domain: "localhost", path: "/" },
     ]);
+
+  if (mode === "anonymous") {
+    await page.context().clearCookies();
+  } else {
+    await grantSession();
   }
 
   await page.addInitScript(() => {
@@ -94,6 +97,20 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     }
 
     Object.defineProperty(window, "WebSocket", { value: OfflineWebSocket, configurable: true, writable: true });
+  });
+
+  await page.addInitScript(() => {
+    window.addEventListener("load", () => {
+      if (!document.querySelector("[data-live-slot]")) {
+        return;
+      }
+
+      const timer = window.setInterval(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift" }));
+      }, 250);
+
+      window.setTimeout(() => window.clearInterval(timer), 10_000);
+    });
   });
 
   await page.route("**/api/v1/**", async (route) => {
@@ -191,6 +208,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         phone: body?.phone ?? null,
       };
 
+      await grantSession();
+
       return json(route, 201, { user: me, session_token: "test-session" });
     }
 
@@ -203,12 +222,15 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       }
 
       me = fixture<Json>("me.json");
+      await grantSession();
 
       return json(route, 200, { user: me, session_token: "test-session" });
     }
 
     if (method === "POST" && path === "/auth/logout") {
       me = null;
+      await page.context().clearCookies();
+
       return route.fulfill({ status: 204, body: "" });
     }
 

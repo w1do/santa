@@ -57,7 +57,12 @@
 }
 
 .authLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: calc(var(--u) * 55);
+  white-space: nowrap;
+  text-decoration: none;
   padding: 0 calc(var(--u) * 20);
   border-radius: calc(var(--u) * 28);
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -836,6 +841,20 @@
     width: 16px;
     height: 16px;
   }
+}
+
+.loadingValue {
+  width: calc(var(--u) * 150);
+  height: calc(var(--u) * 24);
+  margin-top: calc(var(--u) * 3);
+  border-radius: calc(var(--u) * 8);
+  background: rgba(255, 255, 255, 0.08);
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+.timerCell[hidden],
+.timerColon[hidden] {
+  display: none;
 }
 
 .loadingRows {

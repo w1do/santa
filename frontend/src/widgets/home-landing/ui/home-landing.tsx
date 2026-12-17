@@ -4,16 +4,19 @@ import type { FeedPage } from "@/entities/feed/model/types";
 import type { Leaderboard } from "@/entities/leaderboard/model/types";
 import type { Stats } from "@/entities/stats/model/types";
 import type { Me } from "@/entities/user/model/types";
-import { AuthButton } from "@/features/auth/ui/auth-button";
-import { DonateDialogHost } from "@/features/donate/ui/donate-dialog-host";
-import { CollectedCard } from "@/widgets/home-landing/ui/collected-card";
-import { DonateCard } from "@/widgets/home-landing/ui/donate-card";
+import { ChevronRightIcon, GiftIcon } from "@/shared/ui/icons";
+import { HOME_LIVE_DATA_ID, serializeHomeLiveData } from "@/widgets/home-landing/model/live-data";
+import { CountdownTicker } from "@/widgets/home-landing/ui/countdown-ticker";
+import { HomeCollectedCard } from "@/widgets/home-landing/ui/collected-card";
+import { HomeDonateCard } from "@/widgets/home-landing/ui/donate-card";
 import { GiftButton } from "@/widgets/home-landing/ui/gift-button";
-import { GiftFeedCard } from "@/widgets/home-landing/ui/gift-feed-card";
-import { HeroTimer } from "@/widgets/home-landing/ui/hero-timer";
-import { LeaderboardCard } from "@/widgets/home-landing/ui/leaderboard-card";
+import { HomeGiftFeedCard } from "@/widgets/home-landing/ui/gift-feed-card";
+import { HomeHeroTimer } from "@/widgets/home-landing/ui/hero-timer";
+import { HomeAuthButton } from "@/widgets/home-landing/ui/home-auth-button";
+import { HomeLiveLoader } from "@/widgets/home-landing/ui/home-live-loader";
+import { HomeLeaderboardCard } from "@/widgets/home-landing/ui/leaderboard-card";
 import { Logo } from "@/widgets/home-landing/ui/logo";
-import { OnlinePill } from "@/widgets/home-landing/ui/online-pill";
+import { HomeOnlinePill } from "@/widgets/home-landing/ui/online-pill";
 import { SpeechBubble } from "@/widgets/home-landing/ui/speech-bubble";
 import { StarChip } from "@/widgets/home-landing/ui/star-chip";
 
@@ -28,6 +31,14 @@ interface HomeLandingProps {
 }
 
 export function HomeLanding({ initialStats, initialLeaderboard, initialFeed, initialUser }: HomeLandingProps) {
+  const liveData = serializeHomeLiveData({
+    stats: initialStats,
+    leaderboard: initialLeaderboard,
+    feed: initialFeed,
+    userKnown: initialUser !== undefined,
+    user: initialUser ?? null,
+  });
+
   return (
     <main id="main" className={styles.page}>
       <div className={styles.backdrop}>
@@ -60,39 +71,57 @@ export function HomeLanding({ initialStats, initialLeaderboard, initialFeed, ini
       <div className={styles.stage}>
         <div className={styles.overlay}>
           <div className={styles.topbar}>
-            <Link href="/" className={styles.logoPos}>
+            <Link href="/" prefetch={false} className={styles.logoPos}>
               <Logo />
             </Link>
             <div className={styles.topActions}>
-              <OnlinePill initialStats={initialStats} />
-              <AuthButton className={cards.authLink} initialUser={initialUser} />
+              <div data-live-slot="online" className={styles.slot}>
+                <HomeOnlinePill stats={initialStats} />
+              </div>
+              <div data-live-slot="auth" className={styles.slot}>
+                <HomeAuthButton user={initialUser} />
+              </div>
             </div>
           </div>
           <div className={styles.bubblePos}>
             <SpeechBubble />
           </div>
           <div className={styles.donatePos}>
-            <DonateCard initialStats={initialStats} initialUser={initialUser} />
+            <HomeDonateCard stats={initialStats} user={initialUser} />
           </div>
           <div className={styles.collectedPos}>
-            <CollectedCard initialStats={initialStats} />
+            <div data-live-slot="collected" className={styles.slot}>
+              <HomeCollectedCard data={initialStats} />
+            </div>
           </div>
           <div className={styles.leadersPos}>
-            <LeaderboardCard initialLeaderboard={initialLeaderboard} />
+            <div data-live-slot="leaderboard" className={styles.slot}>
+              <HomeLeaderboardCard data={initialLeaderboard} />
+            </div>
           </div>
           <div className={styles.feedPos}>
-            <GiftFeedCard initialFeed={initialFeed} />
+            <div data-live-slot="feed" className={styles.slot}>
+              <HomeGiftFeedCard data={initialFeed} />
+            </div>
           </div>
           <div className={styles.starPos}>
             <StarChip />
           </div>
           <div className={styles.timerPos}>
-            <HeroTimer initialStats={initialStats} />
+            <div data-live-slot="timer" className={styles.slot}>
+              <HomeHeroTimer stats={initialStats} />
+            </div>
           </div>
           <div className={styles.giftPos}>
-            <GiftButton initialUser={initialUser} />
+            <GiftButton anonymous={initialUser === null} className={cards.giftButton} errorClassName={cards.errorNote}>
+              <GiftIcon className={cards.giftButtonIcon} />
+              Подарить сюрприз
+              <ChevronRightIcon className={cards.giftButtonChevron} />
+            </GiftButton>
           </div>
-          <DonateDialogHost />
+          <CountdownTicker />
+          <HomeLiveLoader />
+          <script id={HOME_LIVE_DATA_ID} type="application/json" dangerouslySetInnerHTML={{ __html: liveData }} />
         </div>
       </div>
     </main>

@@ -105,6 +105,11 @@ test.describe("Главная страница", () => {
     });
     await page.goto("/");
     await expect(page.getByRole("region", { name: "Лидеры" }).getByText("DmitryFX")).toBeVisible();
+    await page.waitForFunction(() => {
+      const store = window as unknown as { __fakeSockets?: unknown[] };
+
+      return (store.__fakeSockets?.length ?? 0) > 0;
+    });
 
     const push = (message: unknown) =>
       page.evaluate((payload) => {

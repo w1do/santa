@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import { siteDescription, siteName, siteUrl } from "@/shared/lib/site";
 
 import "./globals.css";
-import { AppProviders } from "./providers";
 
 const manrope = Manrope({
   subsets: ["cyrillic", "latin"],
@@ -72,7 +71,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <a href="#main" className="skip-link">
           К содержимому
         </a>
-        <AppProviders>{children}</AppProviders>
+        {children}
       </body>
     </html>
   );
