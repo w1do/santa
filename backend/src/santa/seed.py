@@ -1,8 +1,10 @@
 import asyncio
+import sys
 from typing import Any
 
 import structlog
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from santa.core.app import AppContext
@@ -128,6 +130,12 @@ async def main() -> None:
     try:
         summary: dict[str, Any] = await seed_demo(ctx)
         logger.info("Итог сида", **summary)
+    except (OSError, SQLAlchemyError) as error:
+        print(
+            f"Не удалось подключиться к базе данных: проверьте SANTA_DATABASE_URL ({type(error).__name__})",
+            file=sys.stderr,
+        )
+        raise SystemExit(1) from error
     finally:
         await engine.dispose()
 

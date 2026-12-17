@@ -107,6 +107,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
     )
-    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, hsts=resolved.hsts)
     app.mount("/", McpAuthMiddleware(mcp_asgi, resolved.mcp_token.get_secret_value()))
     return app

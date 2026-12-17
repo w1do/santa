@@ -6,15 +6,21 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from santa.core.errors import error_payload
 
+API_CSP = "default-src 'none'; frame-ancestors 'none'"
+HSTS_VALUE = "max-age=31536000; includeSubDomains"
+DOCUMENTATION_PATHS = ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect")
+
 
 class SecurityHeadersMiddleware:
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, hsts: bool = False) -> None:
         self.app = app
+        self.hsts = hsts
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        path = str(scope.get("path", ""))
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -23,6 +29,10 @@ class SecurityHeadersMiddleware:
                 headers.setdefault("X-Frame-Options", "DENY")
                 headers.setdefault("Referrer-Policy", "no-referrer")
                 headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+                if path not in DOCUMENTATION_PATHS:
+                    headers.setdefault("Content-Security-Policy", API_CSP)
+                if self.hsts:
+                    headers.setdefault("Strict-Transport-Security", HSTS_VALUE)
             await send(message)
 
         await self.app(scope, receive, send_with_headers)

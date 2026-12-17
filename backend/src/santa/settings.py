@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     )
     session_ttl_days: int = Field(default=30, ge=1, description="Срок жизни сессии в днях")
     cookie_secure: bool = Field(default=False, description="Ставить cookie с флагом Secure")
+    hsts: bool = Field(default=False, description="Отдавать Strict-Transport-Security, включать при работе за HTTPS")
     rate_limit_auth_per_minute: int = Field(
         default=30, ge=1, description="Лимит запросов входа и регистрации с адреса в минуту"
     )
