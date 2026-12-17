@@ -1,0 +1,161 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: "Backend: ruff, mypy, pytest"
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: santa
+          POSTGRES_PASSWORD: santa
+          POSTGRES_DB: santa_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U santa -d santa_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Установить зависимости
+        run: uv sync --frozen
+      - name: Линтер
+        run: uv run ruff check .
+      - name: Форматирование
+        run: uv run ruff format --check .
+      - name: Типы
+        run: uv run mypy --strict src
+      - name: Тесты
+        run: uv run pytest -q
+        env:
+          SANTA_TEST_DATABASE_URL: postgresql+asyncpg://santa:santa@localhost:5432/santa_test
+
+  frontend:
+    name: "Frontend: lint, typecheck, build, UI-тесты"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Установить зависимости
+        run: pnpm install --frozen-lockfile
+      - name: Линтер
+        run: pnpm lint
+      - name: Типы
+        run: pnpm typecheck
+      - name: Сборка
+        run: pnpm build
+      - name: Браузеры Playwright
+        run: pnpm exec playwright install --with-deps chromium
+      - name: UI-тесты
+        run: pnpm test:ui
+
+  lighthouse:
+    name: Lighthouse-бюджеты
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Подготовить .env
+        run: make env
+      - name: Поднять стек
+        run: docker compose up -d --build
+      - name: Дождаться backend и frontend
+        run: |
+          for i in $(seq 1 120); do
+            if curl -fsS http://localhost:8300/ready >/dev/null 2>&1 \
+              && curl -fsS http://localhost:3300/ >/dev/null 2>&1; then
+              echo "Стек готов"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose ps
+          docker compose logs --tail=150
+          exit 1
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Установить зависимости frontend
+        run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - name: Lighthouse autorun
+        run: pnpm exec lhci autorun
+        working-directory: frontend
+      - name: Логи стека при ошибке
+        if: failure()
+        run: docker compose logs --tail=200
+      - name: Остановить стек
+        if: always()
+        run: docker compose down -v
+
+  e2e:
+    name: E2E против живого стека
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Подготовить .env
+        run: make env
+      - name: Чистый запуск стека
+        run: bash scripts/smoke.sh
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Установить зависимости frontend
+        run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - name: Браузеры Playwright
+        run: pnpm exec playwright install --with-deps chromium
+        working-directory: frontend
+      - name: E2E-тесты
+        run: pnpm test:e2e
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://localhost:3300
+      - name: Логи стека при ошибке
+        if: failure()
+        run: docker compose logs --tail=200
+      - name: Остановить стек
+        if: always()
+        run: docker compose down -v
