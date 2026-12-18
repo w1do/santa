@@ -1,6 +1,6 @@
 import { expect, type APIResponse, test } from "@playwright/test";
 
-test("регистрация и личный кабинет на живом стеке @e2e", async ({ page, request }) => {
+test("регистрация запрашивает код и открывает публичные разделы на живом стеке @e2e", async ({ page, request }) => {
   let stats: APIResponse | null = null;
 
   try {
@@ -25,10 +25,9 @@ test("регистрация и личный кабинет на живом ст
   await page.getByLabel("Email или телефон").fill(email);
   await page.getByRole("button", { name: "Участвовать" }).click();
 
-  await expect(page).toHaveURL(/\/me$/);
-  await expect(page.getByRole("heading", { name: `Привет, ${nickname}` })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Мои донаты" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Мои подарки" })).toBeVisible();
+  await expect(page.getByText("Код подтверждения отправлен на")).toBeVisible();
+  await expect(page.getByLabel("Код из сообщения")).toBeVisible();
+  await expect(page).toHaveURL(/\/enter$/);
 
   await page.goto("/leaders");
   await expect(page.getByRole("heading", { level: 1, name: "Лидеры" })).toBeVisible();

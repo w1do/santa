@@ -27,25 +27,8 @@ const dateTimeUtcFormatter = new Intl.DateTimeFormat("ru-RU", {
   timeZone: "UTC",
 });
 
-const dateFormatter = new Intl.DateTimeFormat("ru-RU", {
-  day: "numeric",
-  month: "long",
-  year: "numeric",
-});
-
-const dateUtcFormatter = new Intl.DateTimeFormat("ru-RU", {
-  day: "numeric",
-  month: "long",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
 export function formatMoney(minor: number) {
   return `${integerFormatter.format(Math.round(minor / 100)).replace(/\u00a0/g, "\u202f")} ₽`;
-}
-
-export function formatAmount(minor: number) {
-  return integerFormatter.format(Math.round(minor / 100)).replace(/\u00a0/g, "\u202f");
 }
 
 export function formatInteger(value: number) {
@@ -83,26 +66,6 @@ export function formatDateTimeUtc(iso: string | null | undefined) {
   const parsed = new Date(iso);
 
   return Number.isNaN(parsed.getTime()) ? "—" : dateTimeUtcFormatter.format(parsed);
-}
-
-export function formatDate(iso: string | null | undefined) {
-  if (!iso) {
-    return "—";
-  }
-
-  const parsed = new Date(iso);
-
-  return Number.isNaN(parsed.getTime()) ? "—" : dateFormatter.format(parsed);
-}
-
-export function formatDateUtc(iso: string | null | undefined) {
-  if (!iso) {
-    return "—";
-  }
-
-  const parsed = new Date(iso);
-
-  return Number.isNaN(parsed.getTime()) ? "—" : dateUtcFormatter.format(parsed);
 }
 
 export function formatPublicId(publicId: string | number) {

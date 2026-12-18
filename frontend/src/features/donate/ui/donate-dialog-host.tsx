@@ -3,18 +3,18 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState, type FormEvent } from "react";
 
-import { confirmPayment, submitDonation, type ConfirmPaymentResult, type DonationOutcome } from "@/features/donate/api/donations";
+import { submitDonation } from "@/features/donate/api/donations";
 import {
   OPEN_DONATE_EVENT,
   takePendingDonate,
   type DonateDialogDetail,
 } from "@/features/donate/model/donate-dialog-event";
 import { useStats } from "@/entities/stats/model/use-stats";
+import { fetchMe } from "@/entities/user/api/me";
 import { getErrorMessage } from "@/shared/api/client";
 import { queryKeys } from "@/shared/api/query-keys";
 import { parseRublesToMinor } from "@/shared/lib/amount";
 import { formatMoney } from "@/shared/lib/format";
-import { announceLevelUp } from "@/shared/lib/level-up";
 import { toast } from "@/shared/lib/notify";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
@@ -23,11 +23,20 @@ import { Modal } from "@/shared/ui/modal";
 import { Textarea } from "@/shared/ui/textarea";
 
 const MESSAGE_LIMIT = 500;
+const PAYMENT_POLL_INTERVAL_MS = 2_000;
+const PAYMENT_WAIT_TIMEOUT_MS = 120_000;
+const PAYMENT_TIMEOUT_MESSAGE =
+  "Оплата пока не подтверждена. Если деньги списаны, донат появится в личном кабинете после подтверждения платежа.";
 
-interface PaymentVariables {
-  outcome: DonationOutcome;
+interface DonationVariables {
   amountMinor: number;
   message: string;
+}
+
+interface StartedPayment {
+  paymentId: string;
+  amountMinor: number;
+  baselineMinor: number;
 }
 
 export function DonateDialogHost() {
@@ -35,45 +44,100 @@ export function DonateDialogHost() {
   const { data: stats } = useStats();
   const minMinor = stats?.min_donation_minor ?? 10_000;
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<"form" | "checkout">("form");
+  const [view, setView] = useState<"form" | "waiting">("form");
   const [amountInput, setAmountInput] = useState("");
   const [message, setMessage] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
+  const [pending, setPending] = useState<StartedPayment | null>(null);
+  const [waitError, setWaitError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
   const amountErrorId = useId();
   const messageHintId = useId();
 
   const payment = useMutation({
-    mutationFn: async ({ outcome, amountMinor, message: text }: PaymentVariables): Promise<ConfirmPaymentResult> => {
-      const start = await submitDonation({ amountMinor, message: text, outcome });
+    mutationFn: async ({ amountMinor, message: text }: DonationVariables): Promise<StartedPayment> => {
+      const me = await fetchMe();
+      const start = await submitDonation({ amountMinor, message: text });
 
-      return confirmPayment(start.payment_id);
+      return {
+        paymentId: String(start.payment_id),
+        amountMinor,
+        baselineMinor: me?.totals.donated_minor ?? 0,
+      };
     },
     onSuccess: (result) => {
-      if (result.atmosphere.level_up) {
-        announceLevelUp({ level: result.atmosphere.level, name: `Уровень ${result.atmosphere.level}` });
-      }
-
-      queryClient.invalidateQueries({ queryKey: queryKeys.stats });
-      queryClient.invalidateQueries({ queryKey: queryKeys.feedPrefix });
-      queryClient.invalidateQueries({ queryKey: queryKeys.leaderboardPrefix });
-      queryClient.invalidateQueries({ queryKey: queryKeys.me });
-      toast({
-        title: "Спасибо! Подарок отправлен",
-        description:
-          result.atmosphere.points_added > 0
-            ? `Атмосфера получила +${result.atmosphere.points_added.toLocaleString("ru-RU", { maximumFractionDigits: 1 })} очков`
-            : "Донат принят, подарок уже участвует в жеребьёвке",
-        tone: "success",
-      });
-      setOpen(false);
-      setView("form");
+      setPending(result);
+      setWaitError(null);
+      setRetryKey(0);
+      setView("waiting");
     },
   });
+
+  useEffect(() => {
+    if (!pending) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let timer: number | undefined;
+    const deadline = Date.now() + PAYMENT_WAIT_TIMEOUT_MS;
+
+    const check = async () => {
+      const me = await fetchMe().catch(() => null);
+
+      if (cancelled) {
+        return;
+      }
+
+      if (me && me.totals.donated_minor >= pending.baselineMinor + pending.amountMinor) {
+        queryClient.invalidateQueries({ queryKey: queryKeys.stats });
+        queryClient.invalidateQueries({ queryKey: queryKeys.feedPrefix });
+        queryClient.invalidateQueries({ queryKey: queryKeys.leaderboardPrefix });
+        queryClient.invalidateQueries({ queryKey: queryKeys.me });
+        queryClient.invalidateQueries({ queryKey: queryKeys.myDonations });
+        queryClient.invalidateQueries({ queryKey: queryKeys.myGifts });
+        toast({
+          title: "Спасибо! Подарок отправлен",
+          description: "Оплата подтверждена — подарок уже участвует в жеребьёвке",
+          tone: "success",
+        });
+        setPending(null);
+        setView("form");
+        setOpen(false);
+        setAmountInput("");
+        setMessage("");
+        return;
+      }
+
+      if (cancelled) {
+        return;
+      }
+
+      if (Date.now() >= deadline) {
+        setWaitError(PAYMENT_TIMEOUT_MESSAGE);
+        return;
+      }
+
+      timer = window.setTimeout(check, PAYMENT_POLL_INTERVAL_MS);
+    };
+
+    void check();
+
+    return () => {
+      cancelled = true;
+
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, [pending, retryKey, queryClient]);
 
   useEffect(() => {
     const applyDetail = (detail: DonateDialogDetail) => {
       setView("form");
       setFieldError(null);
+      setWaitError(null);
+      setPending(null);
       setMessage("");
       setAmountInput(detail.amountMinor ? String(Math.round(detail.amountMinor / 100)) : "");
       payment.reset();
@@ -95,6 +159,8 @@ export function DonateDialogHost() {
 
   const closeDialog = () => {
     payment.reset();
+    setPending(null);
+    setWaitError(null);
     setOpen(false);
     setView("form");
   };
@@ -122,16 +188,11 @@ export function DonateDialogHost() {
     }
 
     setFieldError(null);
-    payment.reset();
-    setView("checkout");
-  };
-
-  const pay = (outcome: DonationOutcome) => {
-    payment.mutate({ outcome, amountMinor: currentAmountMinor, message: message.trim() });
+    payment.mutate({ amountMinor: minor, message: message.trim() });
   };
 
   return (
-    <Modal open={open} onClose={closeDialog} title={view === "checkout" ? "Тестовая оплата" : "Внести донат"}>
+    <Modal open={open} onClose={closeDialog} title={view === "waiting" ? "Ожидаем подтверждение оплаты" : "Внести донат"}>
       {view === "form" ? (
         <form onSubmit={handleSubmit} noValidate aria-label="Форма доната">
           <p className="text-sm leading-relaxed text-muted">
@@ -180,50 +241,55 @@ export function DonateDialogHost() {
               />
             </div>
           </div>
+          {payment.error ? (
+            <p role="alert" className="mt-4 rounded-2xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
+              {getErrorMessage(payment.error, "Не удалось создать платёж")}
+            </p>
+          ) : null}
           <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="ghost" onClick={closeDialog}>
+            <Button variant="ghost" disabled={payment.isPending} onClick={closeDialog}>
               Отмена
             </Button>
-            <Button type="submit">Продолжить</Button>
+            <Button type="submit" disabled={payment.isPending}>
+              {payment.isPending ? "Создаём платёж…" : "Продолжить"}
+            </Button>
           </div>
         </form>
       ) : (
         <div>
           <p className="text-sm text-muted">К оплате</p>
-          <p className="mt-1 text-3xl font-extrabold text-ink">{formatMoney(currentAmountMinor)}</p>
+          <p className="mt-1 text-3xl font-extrabold text-ink">
+            {formatMoney(pending?.amountMinor ?? currentAmountMinor)}
+          </p>
           {message.trim() ? (
             <p className="mt-3 rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-muted">«{message.trim()}»</p>
           ) : null}
           <p className="mt-4 text-xs leading-relaxed text-faint">
-            Это тестовая оплата: деньги не списываются. «Оплатить» подтвердит подарок, «Отклонить» покажет отказ платежа.
+            Платёж создан. Подтверждение приходит от платёжного сервиса — обычно это занимает несколько секунд.
           </p>
-          {payment.error ? (
+          {waitError ? (
             <p role="alert" className="mt-3 rounded-2xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
-              {getErrorMessage(payment.error, "Не удалось провести платёж")}
+              {waitError}
             </p>
-          ) : null}
-          {payment.isPending ? (
+          ) : (
             <p role="status" className="mt-3 text-xs text-muted">
-              Проводим платёж…
+              Ожидаем подтверждение оплаты…
             </p>
-          ) : null}
+          )}
           <div className="mt-5 flex flex-wrap justify-end gap-2">
-            <Button
-              variant="ghost"
-              disabled={payment.isPending}
-              onClick={() => {
-                payment.reset();
-                setView("form");
-              }}
-            >
-              Назад
+            <Button variant="ghost" onClick={closeDialog}>
+              Закрыть
             </Button>
-            <Button variant="secondary" disabled={payment.isPending} onClick={() => pay("fail")}>
-              Отклонить
-            </Button>
-            <Button disabled={payment.isPending} onClick={() => pay("success")}>
-              Оплатить
-            </Button>
+            {waitError ? (
+              <Button
+                onClick={() => {
+                  setWaitError(null);
+                  setRetryKey((value) => value + 1);
+                }}
+              >
+                Проверить ещё раз
+              </Button>
+            ) : null}
           </div>
         </div>
       )}

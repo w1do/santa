@@ -1,7 +1,5 @@
 "use client";
 
-import type { ReactNode } from "react";
-
 import type { Stats } from "@/entities/stats/model/types";
 import { clampProgress } from "@/entities/stats/model/progress";
 import { useStats } from "@/entities/stats/model/use-stats";
@@ -84,8 +82,4 @@ export function AtmosphereBanner({ initialStats }: AtmosphereBannerProps) {
       </div>
     </section>
   );
-}
-
-export function PageIntro({ children }: { children: ReactNode }) {
-  return <p className="text-sm leading-relaxed text-muted">{children}</p>;
 }

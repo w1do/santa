@@ -38,6 +38,7 @@ const errorMessages: Record<string, string> = {
   already_drawn: "Розыгрыш уже проведён",
   donations_closed: "Приём донатов сейчас закрыт — попробуйте позже",
   validation_failed: "Проверьте заполненные поля",
+  invalid_code: "Неверный или истёкший код",
   payment_failed: "Платёж отклонён",
   rate_limited: "Слишком много запросов — попробуйте через минуту",
   network_error: "Не удалось связаться с сервером. Проверьте подключение и попробуйте ещё раз",
@@ -158,10 +159,6 @@ export function withQuery(path: string, params: Record<string, QueryValue>) {
   const query = search.toString();
 
   return query ? `${path}?${query}` : path;
-}
-
-export function isApiError(error: unknown): error is ApiError {
-  return error instanceof ApiError;
 }
 
 export function isUnauthorized(error: unknown) {

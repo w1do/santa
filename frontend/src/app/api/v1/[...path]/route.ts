@@ -1,5 +1,7 @@
 import type { NextRequest } from "next/server";
 
+import { forwardedClientHeaders } from "@/shared/api/forwarded";
+
 const backendUrl = (process.env.BACKEND_URL ?? "http://localhost:8300").replace(/\/+$/, "");
 
 const forwardedRequestHeaders = ["accept", "content-type", "cookie", "authorization", "x-csrf-token"];
@@ -21,6 +23,10 @@ async function proxyToBackend(request: NextRequest) {
     if (value) {
       headers.set(name, value);
     }
+  }
+
+  for (const [name, value] of forwardedClientHeaders(request.headers, source)) {
+    headers.set(name, value);
   }
 
   const init: RequestInit = {

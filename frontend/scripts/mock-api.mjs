@@ -11,6 +11,8 @@ const state = {
   me: readJson(process.env.MOCK_ME ?? "me.json"),
   payments: new Map(),
   nextPayment: 1,
+  pendingContact: null,
+  pendingUser: null,
 };
 
 function json(response, status, payload) {
@@ -56,22 +58,31 @@ const server = createServer(async (request, response) => {
 
   if (method === "POST" && path === "/donations") {
     const body = await readBody(request);
+
+    if ("outcome" in body) return error(response, 422, "validation_failed", "Некорректные данные запроса");
+
     const id = `pay_${state.nextPayment++}`;
-    state.payments.set(id, body);
+    state.payments.set(id, { ...body, status: "pending" });
     return json(response, 201, { payment_id: id, status: "pending", amount_minor: body.amount_minor });
   }
 
-  if (method === "POST" && path.startsWith("/payments/") && path.endsWith("/confirm")) {
-    const id = path.split("/")[2];
-    const payment = state.payments.get(id);
+  if (method === "POST" && path === "/payments/webhook") {
+    const body = await readBody(request);
+    const payment = state.payments.get(body.payment_id);
 
     if (!payment) return error(response, 404, "not_found", "Платёж не найден");
-    if (payment.outcome === "fail") return error(response, 402, "payment_failed", "Платёж отклонён");
-    return json(response, 200, {
-      donation: { id: 1000 + state.nextPayment, amount_minor: payment.amount_minor, message: payment.message ?? "", points: 8, created_at: new Date().toISOString(), gift: { id: 2000 + state.nextPayment, status: "assigned" } },
-      gift: { id: 2000 + state.nextPayment, status: "assigned" },
-      atmosphere: { points_added: 8, level: 3, level_up: false },
-    });
+
+    if (payment.status !== "pending") return json(response, 200, { payment_id: body.payment_id, status: payment.status === "succeeded" ? "paid" : "failed" });
+
+    if (body.status === "succeeded") {
+      payment.status = "succeeded";
+      state.me.totals.donated_minor += payment.amount_minor;
+      state.me.totals.gifts_sent += 1;
+      return json(response, 200, { payment_id: body.payment_id, status: "paid" });
+    }
+
+    payment.status = "failed";
+    return json(response, 200, { payment_id: body.payment_id, status: "failed" });
   }
 
   if (method === "POST" && path === "/auth/logout") {
@@ -83,15 +94,33 @@ const server = createServer(async (request, response) => {
   if (method === "POST" && path === "/auth/register") {
     const body = await readBody(request);
     const user = { ...readJson("me.json"), nickname: body.nickname || "SnowFox", id: 482 };
-    state.me = user;
-    response.writeHead(201, { "Content-Type": "application/json; charset=utf-8", "Set-Cookie": "santa_session=mock; Path=/; HttpOnly; SameSite=Lax" });
-    return response.end(JSON.stringify({ user, session_token: "mock-session" }));
+    state.pendingContact = body.email ?? body.phone ?? null;
+    state.pendingUser = user;
+    return json(response, 201, { status: "code_sent" });
   }
 
   if (method === "POST" && path === "/auth/login") {
-    state.me = readJson("me.json");
-    response.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Set-Cookie": "santa_session=mock; Path=/; HttpOnly; SameSite=Lax" });
-    return response.end(JSON.stringify({ user: state.me, session_token: "mock-session" }));
+    const body = await readBody(request);
+    state.pendingContact = body.email ?? body.phone ?? null;
+    state.pendingUser = readJson("me.json");
+    return json(response, 200, { status: "code_sent" });
+  }
+
+  if (method === "POST" && path === "/auth/verify") {
+    const body = await readBody(request);
+
+    if (!state.pendingContact || body.contact !== state.pendingContact || body.code !== "123456") {
+      return error(response, 400, "invalid_code", "Неверный или просроченный код");
+    }
+
+    state.me = state.pendingUser;
+    state.pendingContact = null;
+    state.pendingUser = null;
+    response.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Set-Cookie": ["santa_session=mock; Path=/; HttpOnly; SameSite=Lax", "santa_csrf=mock-csrf; Path=/; SameSite=Lax"],
+    });
+    return response.end(JSON.stringify({ user: state.me }));
   }
 
   if (method === "PUT" && path === "/admin/config") {

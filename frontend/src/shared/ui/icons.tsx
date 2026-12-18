@@ -187,27 +187,10 @@ export function TargetIcon(props: IconProps) {
   );
 }
 
-export function CheckIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <path d="m5 12.6 4.5 4.4L19 7.4" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
 export function CloseIcon(props: IconProps) {
   return (
     <Svg {...props}>
       <path d="m6 6 12 12M18 6 6 18" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
-    </Svg>
-  );
-}
-
-export function SearchIcon(props: IconProps) {
-  return (
-    <Svg {...props}>
-      <circle cx="11" cy="11" r="6.6" stroke="currentColor" strokeWidth="1.8" />
-      <path d="m16 16 4.4 4.4" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
     </Svg>
   );
 }

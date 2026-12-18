@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT.parent / "648c0e58-6337-4e53-885a-7e902799429c.png"
+SOURCE = ROOT / "scripts" / "assets" / "reference.png"
 OUTPUT = ROOT / "public" / "bg"
 
 PAGE_COLOR = (14, 9, 7)

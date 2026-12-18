@@ -1,6 +1,7 @@
+import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page, Route } from "@playwright/test";
+import type { APIRequestContext, Page, Route } from "@playwright/test";
 
 type Json = Record<string, unknown>;
 
@@ -15,6 +16,7 @@ export interface MockApi {
   requests: RecordedRequest[];
   currentMe: () => Json | null;
   countRequests: (method: string, pathPrefix: string) => number;
+  confirmPayment: (paymentId: string, status?: "succeeded" | "failed") => void;
 }
 
 export type MeMode = "anonymous" | "user" | "admin";
@@ -24,6 +26,37 @@ export interface MockOptions {
 }
 
 const fixtureDir = join(__dirname, "..", "fixtures");
+const knownContacts = new Set(["snowfox@example.com", "+79001234567"]);
+
+export const TEST_OTP = "123456";
+
+export function webhookPayload(paymentId: string, status: "succeeded" | "failed" = "succeeded") {
+  return JSON.stringify({ payment_id: paymentId, status });
+}
+
+export function signWebhook(body: string, secret = process.env.SANTA_PAYMENT_WEBHOOK_SECRET ?? "") {
+  if (!secret) {
+    throw new Error("SANTA_PAYMENT_WEBHOOK_SECRET не задан");
+  }
+
+  return createHmac("sha256", secret).update(body).digest("hex");
+}
+
+export function sendPaymentWebhook(
+  request: APIRequestContext,
+  paymentId: string,
+  status: "succeeded" | "failed" = "succeeded",
+  options: { backendUrl?: string; secret?: string } = {},
+) {
+  const backendUrl = (options.backendUrl ?? process.env.BACKEND_URL ?? "http://localhost:8300").replace(/\/+$/, "");
+  const body = webhookPayload(paymentId, status);
+  const signature = signWebhook(body, options.secret);
+
+  return request.post(`${backendUrl}/api/v1/payments/webhook`, {
+    headers: { "content-type": "application/json", "X-Santa-Signature": signature },
+    data: body,
+  });
+}
 
 function fixture<T>(name: string): T {
   return JSON.parse(readFileSync(join(fixtureDir, name), "utf8")) as T;
@@ -57,11 +90,36 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const requests: RecordedRequest[] = [];
   const mode = options.me ?? "user";
   let me: Json | null = mode === "anonymous" ? null : fixture<Json>(mode === "admin" ? "me-admin.json" : "me.json");
-  const payments = new Map<string, { outcome: string; amount_minor: number; message: string }>();
+  const payments = new Map<string, { status: "pending" | "succeeded" | "failed"; amount_minor: number; message: string }>();
   const adminUsers = fixture<{ items: Json[]; next_cursor: string | null }>("admin-users.json");
   let config = fixture<Json>("admin-config.json");
   let nextPayment = 1;
   let drawCount = 0;
+  let pendingContact: string | null = null;
+  let pendingUser: Json | null = null;
+
+  const confirmPayment = (paymentId: string, status: "succeeded" | "failed" = "succeeded") => {
+    const payment = payments.get(paymentId);
+
+    if (!payment) {
+      throw new Error(`Неизвестный платёж: ${paymentId}`);
+    }
+
+    payment.status = status;
+
+    if (status === "succeeded" && me) {
+      const totals = (me.totals ?? {}) as Json;
+
+      me = {
+        ...me,
+        totals: {
+          ...totals,
+          donated_minor: Number(totals.donated_minor ?? 0) + payment.amount_minor,
+          gifts_sent: Number(totals.gifts_sent ?? 0) + 1,
+        },
+      };
+    }
+  };
 
   const grantSession = () =>
     page.context().addCookies([
@@ -150,46 +208,25 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     }
 
     if (method === "POST" && path === "/donations") {
+      if (body && "outcome" in body) {
+        return fail(route, 422, "validation_failed", "Некорректные данные запроса");
+      }
+
       const id = `pay_${nextPayment}`;
       nextPayment += 1;
       const amount = Number(body?.amount_minor ?? 0);
       payments.set(id, {
-        outcome: String(body?.outcome ?? "success"),
+        status: "pending",
         amount_minor: amount,
         message: String(body?.message ?? ""),
       });
       return json(route, 201, { payment_id: id, status: "pending", amount_minor: amount });
     }
 
-    if (method === "POST" && path.startsWith("/payments/") && path.endsWith("/confirm")) {
-      const paymentId = path.split("/")[2] ?? "";
-      const payment = payments.get(paymentId);
-
-      if (!payment) {
-        return fail(route, 404, "not_found", "Платёж не найден");
-      }
-
-      if (payment.outcome === "fail") {
-        return fail(route, 402, "payment_failed", "Платёж отклонён");
-      }
-
-      return json(route, 200, {
-        donation: {
-          id: 1000,
-          amount_minor: payment.amount_minor,
-          message: payment.message,
-          points: 9,
-          created_at: "2026-12-17T20:00:00Z",
-          gift: { id: 2000, status: "assigned" },
-        },
-        gift: { id: 2000, status: "assigned" },
-        atmosphere: { points_added: 9, level: 3, level_up: false },
-      });
-    }
-
     if (method === "POST" && path === "/auth/register") {
       const nickname = String(body?.nickname ?? "");
       const email = body?.email ? String(body.email) : undefined;
+      const phone = body?.phone ? String(body.phone) : undefined;
 
       if (email === "taken@example.com") {
         return fail(route, 409, "contact_taken", "Контакт уже занят");
@@ -199,32 +236,49 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         return fail(route, 409, "nickname_taken", "Ник уже занят");
       }
 
-      me = {
+      pendingContact = email ?? phone ?? null;
+      pendingUser = {
         ...fixture<Json>("me.json"),
         id: 900,
         public_id: "900",
         nickname,
         email: email ?? null,
-        phone: body?.phone ?? null,
+        phone: phone ?? null,
       };
 
-      await grantSession();
-
-      return json(route, 201, { user: me, session_token: "test-session" });
+      return json(route, 201, { status: "code_sent" });
     }
 
     if (method === "POST" && path === "/auth/login") {
       const email = body?.email ? String(body.email) : undefined;
       const phone = body?.phone ? String(body.phone) : undefined;
+      const contact = email ?? phone ?? null;
 
-      if (email === "unknown@example.com" || phone === "+79990000000") {
-        return fail(route, 404, "not_found", "Участник не найден");
+      pendingContact = contact;
+      pendingUser = contact && knownContacts.has(contact) ? fixture<Json>("me.json") : null;
+
+      return json(route, 200, { status: "code_sent" });
+    }
+
+    if (method === "POST" && path === "/auth/verify") {
+      const contact = String(body?.contact ?? "");
+      const code = String(body?.code ?? "");
+
+      if (!pendingContact || contact !== pendingContact || code !== TEST_OTP) {
+        return fail(route, 400, "invalid_code", "Неверный или просроченный код");
       }
 
-      me = fixture<Json>("me.json");
+      if (!pendingUser) {
+        pendingContact = null;
+        return fail(route, 404, "not_found", "Пользователь с таким контактом не найден");
+      }
+
+      me = pendingUser;
+      pendingContact = null;
+      pendingUser = null;
       await grantSession();
 
-      return json(route, 200, { user: me, session_token: "test-session" });
+      return json(route, 200, { user: me });
     }
 
     if (method === "POST" && path === "/auth/logout") {
@@ -312,5 +366,6 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     requests,
     currentMe: () => me,
     countRequests: (method, pathPrefix) => requests.filter((entry) => entry.method === method && entry.path.startsWith(pathPrefix)).length,
+    confirmPayment,
   };
 }

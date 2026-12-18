@@ -1,6 +1,6 @@
 "use client";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
@@ -20,8 +20,9 @@ import {
   type DonateDialogDetail,
 } from "@/features/donate/model/donate-dialog-event";
 import { DonateDialogHost } from "@/features/donate/ui/donate-dialog-host";
-import { ApiError, getErrorMessage } from "@/shared/api/client";
+import { getErrorMessage } from "@/shared/api/client";
 import { queryKeys } from "@/shared/api/query-keys";
+import { createQueryClient } from "@/shared/api/query-client";
 import { toast } from "@/shared/lib/notify";
 import { LevelUpBanner } from "@/shared/ui/level-up-banner";
 import { Toaster } from "@/shared/ui/toaster";
@@ -38,14 +39,6 @@ import { HOME_LIVE_DATA_ID, emptyHomeLiveData, type HomeLiveData } from "./live-
 let queryClient: QueryClient | null = null;
 let root: Root | null = null;
 let mounted = false;
-
-function shouldRetry(failureCount: number, error: unknown) {
-  if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
-    return false;
-  }
-
-  return failureCount < 1;
-}
 
 function readLiveData(): HomeLiveData {
   const element = document.getElementById(HOME_LIVE_DATA_ID);
@@ -72,15 +65,7 @@ function getClient() {
 
   const data = readLiveData();
 
-  queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        staleTime: 15_000,
-        retry: shouldRetry,
-        refetchOnWindowFocus: false,
-      },
-    },
-  });
+  queryClient = createQueryClient();
 
   if (data.userKnown) {
     queryClient.setQueryData(queryKeys.me, data.user);
