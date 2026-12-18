@@ -28,7 +28,7 @@
 
 ### 3.1 Аутентификация и аккаунт
 
-- **FR-01** Регистрация по email/телефону + верификация.
+- **FR-01** Регистрация по email/телефону с подтверждением одноразовым кодом (FR-110–FR-115).
 - **FR-02** Один аккаунт на человека (проверка дублей по телефону, email, устройству, IP).
 - **FR-03** Профиль: ник, аватар, публичный ID (`Santa #482`).
 - **FR-04** Пользователь может быть и дарителем, и получателем.
@@ -143,12 +143,12 @@
 
 ### 3.12 Аутентификация MVP
 
-- **FR-110** Вход в один клик: пользователь указывает ник и email или телефон. Код подтверждения и верификация контактов не требуются.
-- **FR-111** Уникальность: ник, email и телефон уникальны. Дубликат контакта отклоняется с кодом 409, отсутствие и email, и телефона — с кодом 422.
-- **FR-112** Повторный вход выполняется по тому же контакту (email или телефону) и возвращает сессию существующего аккаунта.
-- **FR-113** При регистрации создаётся публичный ID вида `Santa #482`.
-- **FR-114** Анонимный доступ к личному кабинету возвращает 401, запрос чужой истории — 403.
-- **FR-115** Ограничение MVP: верификация email/телефона (FR-01) и антидубли по устройству/IP (FR-02) не реализуются; уникальность проверяется только по email, телефону и нику. Известный риск мультиаккаунтов зафиксирован в разделе 4.2.
+- **FR-110** Регистрация и вход идут по одноразовому коду из 6 цифр на email или телефон; код хранится только как хэш, срок — `SANTA_OTP_TTL_SECONDS` (600), попыток — `SANTA_OTP_MAX_ATTEMPTS` (5), пауза повторной отправки — `SANTA_OTP_RESEND_SECONDS` (60). Повторная отправка инвалидирует прежний активный код.
+- **FR-111** `POST /api/v1/auth/register` проверяет ник и контакт и отвечает 202 `{"status":"code_sent"}`; существование контакта не раскрывается. `POST /api/v1/auth/login` отвечает тем же 202 и телом для существующего и неизвестного контакта.
+- **FR-112** Пользователь создаётся в `POST /api/v1/auth/verify` только после верного кода с `contact_verified_at`; уникальность контакта и ника перепроверяется в транзакции.
+- **FR-113** При регистрации создаётся публичный ID вида `Santa #482`; сессия выдаётся только HttpOnly-cookie `santa_session` и CSRF-cookie, `session_token` в телах ответов отсутствует.
+- **FR-114** Анонимный доступ к личному кабинету возвращает 401, мутации с cookie требуют `X-CSRF-Token`; запрос чужой истории — 403.
+- **FR-115** В `dev` код пишется в лог `LogContactSender` и доступен через `GET /api/v1/auth/dev/code`; в `prod` этот маршрут отвечает 404, отправитель задаётся `SANTA_CONTACT_SENDER_URL`. MCP `auth_register`/`auth_login` создают челлендж, `auth_verify` выдаёт токен по коду; действуют scopes `content.read`, `content.write`, `payments.write`, `admin`, `auth` и ротация `SANTA_MCP_TOKEN`/`SANTA_MCP_TOKEN_PREVIOUS`.
 
 ### 3.13 Админка
 
@@ -173,11 +173,11 @@
 
 ### 3.15 Платежи
 
-- **FR-140** Оплата идёт через интерфейс `PaymentProvider`; в MVP используется `MockPaymentProvider` с тестовыми платежами.
+- **FR-140** Оплата идёт через интерфейс `PaymentProvider`; в `SANTA_ENV=dev` доступен `MockPaymentProvider`, значение `SANTA_PAYMENT_PROVIDER=mock` в `prod` запрещено валидацией `Settings`.
 - **FR-141** Деньги хранятся и считаются в целых копейках; в API и интерфейсе суммы показываются в рублях с двумя знаками.
-- **FR-142** Донат и подарок создаются только после успешного подтверждения платежа; неуспешный платёж не меняет шкалу атмосферы и не создаёт подарок.
-- **FR-143** Идемпотентность платежей: повтор с тем же `idempotency_key` и повторный вебхук с тем же `payment_id` не создают второй донат и второй подарок (NFR-03, EC-05).
-- **FR-144** Проверка вебхуков и рефанды реального провайдера в MVP не реализуются; замена провайдера выполняется через реализацию `PaymentProvider`.
+- **FR-142** `POST /api/v1/donations` создаёт платёж `pending` без исхода; поле `outcome` отклоняется. Донат, подарок, очки атмосферы и аудит `donation_confirmed` создаются только в обработчике верифицированного вебхука `paid`.
+- **FR-143** Идемпотентность: `payments.provider_event_id` уникален, `donations.payment_id` — уникальный FK на `payments.id`; повтор события или платежа в финальном статусе возвращает 200 без новых эффектов, гонка двух вебхуков разрешается `SELECT ... FOR UPDATE`.
+- **FR-144** `POST /api/v1/payments/webhook` принимает сырое тело и подпись `X-Santa-Signature` (`HMAC-SHA256` от `SANTA_PAYMENT_WEBHOOK_SECRET`, сравнение `compare_digest`); неверная подпись — 401 `invalid_signature` и аудит `payment_webhook_rejected`. `failed` не создаёт донат и очки. В `dev` есть `POST /api/v1/payments/dev/mock-webhook/{payment_id}?status=succeeded` без подписи, проводящий подписанное событие через общий обработчик; в `prod` он отвечает 404.
 
 ---
 
@@ -197,19 +197,19 @@
 ### 4.1 Нефункциональные требования MVP
 
 - **NFR-11** Время: хранение и расчёты в UTC, отображение в локальном часовом поясе пользователя.
-- **NFR-12** Безопасность: параметризованные SQL-запросы через ORM, защита от CSRF для браузерных запросов, rate limit на донаты и вход (NFR-05), аудит-лог финансовых операций и действий администраторов (NFR-04), CORS только для разрешённых origin.
+- **NFR-12** Безопасность: параметризованные SQL-запросы через ORM, CSRF для cookie-запросов, HMAC-подпись вебхука, OTP-подтверждение контакта, rate limit (Redis со скользящим окном; in-memory только в dev) на вход, донаты, публичные ручки, вебхук и MCP, лимит размера тела, CSP/HSTS, доверенные прокси для `X-Forwarded-For`, аудит операций и действий администраторов (NFR-04), CORS только для разрешённых origin; секреты только в окружении.
 - **NFR-13** Производительность фронтенда (mobile): Lighthouse performance ≥ 90, accessibility ≥ 95, SEO ≥ 95, LCP ≤ 2,5 с, CLS ≤ 0,1.
 - **NFR-14** Доступность: клавиатурная навигация, видимый фокус, достаточный контраст, alt у аватаров и карточек, ARIA для баннеров, таймеров и шкалы атмосферы.
 - **NFR-15** Логирование: структурированные логи backend, ошибки с идентификатором запроса, без секретов; действия администраторов и финансовые операции пишутся в `audit_log`.
 - **NFR-16** Запуск: локальный запуск MVP одной командой, применение миграций, сид-демо и сценарий прогона; повторный запуск не создаёт дублей.
-- **NFR-17** MCP-сервер — полноценный интерфейс управления для агентов: пользователи, донаты, конфиг, фиксация результатов, розыгрыш, выплаты и журнал аудита; доступ по токену, действия логируются.
-- **NFR-18** Масштабирование: в MVP одна реплика backend, WebSocket-хаб в памяти процесса; горизонтальное масштабирование — после MVP.
+- **NFR-17** MCP-сервер — полноценный интерфейс управления проектом (пользователи, донаты, конфиг, фиксация результатов, розыгрыш, выплаты, аудит): доступ по токенам со scopes, ротация `SANTA_MCP_TOKEN`/`SANTA_MCP_TOKEN_PREVIOUS`, проверка `Host`, лимит вызовов и аудит с префиксом токена.
+- **NFR-18** Масштабирование: в MVP одна реплика backend, WebSocket-хаб в памяти процесса, общий rate limiter в Redis; горизонтальное масштабирование — после MVP.
 - **NFR-19** Реалтайм: задержка обновлений лидерборда, атмосферы и ленты ≤ 1 сек (NFR-01); при недоступности WebSocket предусмотрен fallback на polling.
 
 ### 4.2 Известные риски и ограничения MVP
 
-- Вход без верификации email/телефона и без антидублей по устройству/IP (FR-02) открывает мультиаккаунты — принято для MVP, отложено (FR-115).
-- Мок-платежи не проверяют вебхуки и рефанды реального провайдера (FR-144).
+- Контакт подтверждается одноразовым кодом; антидубли по устройству/IP (FR-02) не входят в MVP, а в dev код доступен через `GET /api/v1/auth/dev/code`.
+- Мок-платежи разрешены только в dev; реальный платёжный провайдер и рефанды подключаются отдельной задачей (FR-140, FR-144).
 - Выплаты призов моковые: записи в БД без реальных переводов (FR-133).
 - Принудительная фиксация и розыгрыш в демо могут расходиться с реальными датами; действия админа логируются (FR-124).
 - Одна реплика backend и WS-хаб в памяти: при нескольких репликах без общего брокера рассылка не работает (NFR-18).
@@ -221,129 +221,134 @@
 ### users
 | Поле | Тип | Примечание |
 |---|---|---|
-| id | UUID | PK |
-| nickname | VARCHAR(50) | |
-| email | VARCHAR(255) | UNIQUE |
-| phone | VARCHAR(20) | UNIQUE |
-| avatar_url | TEXT | |
-| public_id | VARCHAR(20) | UNIQUE, `Santa #482` |
-| personal_points | NUMERIC | default 0 |
-| personal_level | INT | default 1 |
-| created_at | TIMESTAMPTZ | |
+| id | BIGINT | PK |
+| public_id | VARCHAR(32) | UNIQUE, `Santa #482` |
+| nickname | VARCHAR(50) | UNIQUE по lower |
+| email | VARCHAR(255) | UNIQUE по lower, nullable |
+| phone | VARCHAR(20) | UNIQUE по lower, nullable |
+| avatar_seed | VARCHAR(16) | |
+| is_admin | BOOLEAN | default false; только подтверждённый контакт из `SANTA_ADMIN_CONTACTS` |
 | is_blocked | BOOLEAN | default false |
+| block_reason | VARCHAR(255) | |
+| personal_points | FLOAT | default 0 |
+| personal_level | INT | default 1 |
+| contact_verified_at | TIMESTAMPTZ | NULL до подтверждения кода |
+| created_at | TIMESTAMPTZ | |
+
+### auth_sessions
+| Поле | Тип | Примечание |
+|---|---|---|
+| id | BIGINT | PK |
+| user_id | BIGINT | FK → users ON DELETE CASCADE |
+| token_hash | VARCHAR(64) | UNIQUE, SHA-256 токена |
+| csrf_token | VARCHAR(64) | double-submit |
+| created_at | TIMESTAMPTZ | |
+| expires_at | TIMESTAMPTZ | |
+
+### auth_challenges
+| Поле | Тип | Примечание |
+|---|---|---|
+| id | BIGINT | PK |
+| contact | VARCHAR(255) | email или телефон |
+| code_hash | VARCHAR(128) | хэш OTP, сам код не хранится |
+| expires_at | TIMESTAMPTZ | |
+| attempts | INT | число проверок |
+| consumed_at | TIMESTAMPTZ | использован |
+| created_at | TIMESTAMPTZ | |
+
+### payments
+| Поле | Тип | Примечание |
+|---|---|---|
+| id | UUID | PK |
+| user_id | BIGINT | FK → users |
+| amount_minor | BIGINT | целые копейки |
+| message | TEXT | |
+| status | VARCHAR(16) | CHECK pending / paid / failed |
+| provider_event_id | VARCHAR(128) | UNIQUE |
+| created_at | TIMESTAMPTZ | |
+| confirmed_at | TIMESTAMPTZ | |
 
 ### donations
 | Поле | Тип | Примечание |
 |---|---|---|
-| id | UUID | PK |
-| user_id | UUID | FK → users |
-| amount_rub | NUMERIC(12,2) | CHECK > 0 |
-| atmosphere_points | NUMERIC(10,3) | |
-| payment_provider | VARCHAR(20) | |
-| payment_id | VARCHAR(255) | UNIQUE |
-| status | VARCHAR(20) | pending / paid / refunded / failed |
-| idempotency_key | VARCHAR(255) | UNIQUE |
+| id | BIGINT | PK |
+| user_id | BIGINT | FK → users |
+| payment_id | UUID | UNIQUE FK → payments ON DELETE RESTRICT |
+| amount_minor | BIGINT | |
+| message | TEXT | |
+| points | FLOAT | очки атмосферы |
 | created_at | TIMESTAMPTZ | |
-| paid_at | TIMESTAMPTZ | |
 
 ### gifts
 | Поле | Тип | Примечание |
 |---|---|---|
-| id | UUID | PK |
-| donation_id | UUID | FK → donations |
-| donor_id | UUID | FK → users |
-| recipient_id | UUID | FK → users |
-| amount_rub | NUMERIC(12,2) | |
+| id | BIGINT | PK |
+| donation_id | BIGINT | UNIQUE FK → donations ON DELETE CASCADE |
+| donor_id | BIGINT | FK → users |
+| recipient_id | BIGINT | FK → users ON DELETE SET NULL, nullable |
+| amount_minor | BIGINT | |
 | message | TEXT | |
-| status | VARCHAR(20) | assigned / delivered / revealed |
-| created_at | TIMESTAMPTZ | |
-| revealed_at | TIMESTAMPTZ | |
-
-### atmosphere_events
-| Поле | Тип | Примечание |
-|---|---|---|
-| id | UUID | PK |
-| donation_id | UUID | FK → donations |
-| points | NUMERIC(10,3) | |
-| level_before | INT | |
-| level_after | INT | |
+| status | VARCHAR(16) | CHECK assigned / unassigned |
 | created_at | TIMESTAMPTZ | |
 
 ### atmosphere_state (singleton)
 | Поле | Тип | Примечание |
 |---|---|---|
-| id | INT | PK, CHECK (id = 1) |
-| total_points | NUMERIC(14,3) | |
+| id | INT | PK, id = 1 |
+| total_points | FLOAT | |
 | current_level | INT | |
 | updated_at | TIMESTAMPTZ | |
 
-### tickets
+### app_config (singleton)
 | Поле | Тип | Примечание |
 |---|---|---|
-| id | UUID | PK |
-| user_id | UUID | FK → users |
-| donation_id | UUID | FK → donations |
-| count | NUMERIC(10,3) | |
-| created_at | TIMESTAMPTZ | |
+| id | INT | PK, id = 1 |
+| donations_start, deadline, reveal_at, draw_at | TIMESTAMPTZ | фазы |
+| prize_fund_share | NUMERIC(6,5) | CHECK 0..1, default 0.30 |
+| goal_minor, min_donation_minor | BIGINT | |
+| updated_at | TIMESTAMPTZ | |
 
-### leaderboard_entries (materialized view)
-| Поле | Тип |
+### results_snapshots, draws, payouts
+| Таблица | Поля |
 |---|---|
-| user_id | UUID |
-| total_amount | NUMERIC(14,2) |
-| gift_count | INT |
-| unique_recipients | INT |
-| santa_index | NUMERIC(14,4) |
-| updated_at | TIMESTAMPTZ |
-
-### prizes
-| Поле | Тип | Примечание |
-|---|---|---|
-| id | UUID | PK |
-| rank | INT | 1..10 или NULL для случайных |
-| type | VARCHAR(20) | top / random |
-| description | TEXT | |
-| amount_rub | NUMERIC(12,2) | |
-| winner_user_id | UUID | NULL |
-| awarded_at | TIMESTAMPTZ | NULL |
-
-### badges
-| Поле | Тип |
-|---|---|
-| id | UUID PK |
-| code | VARCHAR(50) UNIQUE |
-| name | VARCHAR(100) |
-| icon | VARCHAR(20) |
-
-### user_badges
-| Поле | Тип |
-|---|---|
-| user_id | UUID FK |
-| badge_id | UUID FK |
-| awarded_at | TIMESTAMPTZ |
+| results_snapshots | id PK, frozen_at, boards JSONB |
+| draws | id PK, snapshot_id FK, total_pool_minor, fund_minor, created_at |
+| payouts | id PK, draw_id FK, user_id FK, rank, share NUMERIC(6,5) CHECK 0..1, amount_minor, status CHECK mock, created_at |
 
 ### audit_log
-| Поле | Тип |
-|---|---|
-| id | UUID PK |
-| user_id | UUID NULL |
-| action | VARCHAR(50) |
-| payload | JSONB |
-| created_at | TIMESTAMPTZ |
+| Поле | Тип | Примечание |
+|---|---|---|
+| id | BIGINT | PK |
+| actor_type | VARCHAR(16) | CHECK user / admin / system / mcp |
+| actor_id | BIGINT | nullable |
+| action | VARCHAR(64) | |
+| entity_type | VARCHAR(32) | |
+| entity_id | VARCHAR(64) | |
+| payload | JSONB | секреты маскируются |
+| created_at | TIMESTAMPTZ | |
 
 ---
 
 ## 6. API
 
-### Auth
-- `POST /api/auth/register` — `{email, phone, nickname, password}`
-- `POST /api/auth/login`
-- `POST /api/auth/verify`
+Все REST-пути начинаются с `/api/v1`.
 
-### Donations
-- `POST /api/donations` — `{amount_rub, message?, idempotency_key}` → `{payment_url}`
-- `POST /api/donations/:id/confirm` — вебхук платёжки
-- `GET /api/donations/my`
+### Auth
+- `POST /auth/register` — `{nickname, email|phone}` → 202 `{status:"code_sent"}`
+- `POST /auth/login` — `{email|phone}` → 202 `{status:"code_sent"}` (одинаково для существующего и неизвестного контакта)
+- `POST /auth/verify` — `{contact, code}` → 200 `{user}` + cookie `santa_session`/`santa_csrf`
+- `POST /auth/logout`
+- `GET /auth/dev/code?contact=` — только при `SANTA_ENV=dev`
+
+### Donations и платежи
+- `POST /donations` — `{amount_minor, message?}` → 201 `{payment_id, status:"pending", amount_minor}`
+- `POST /payments/webhook` — сырое тело `{event_id?, payment_id, status:"succeeded"|"failed"}` и подпись `X-Santa-Signature`
+- `POST /payments/dev/mock-webhook/{payment_id}?status=succeeded` — только при `SANTA_ENV=dev`
+- `GET /me/donations`
+- `GET /me/gifts/received`
+
+### MCP
+- `POST /mcp` — Streamable HTTP, `Authorization: Bearer <token>` или `X-API-Key`, scopes из `SANTA_MCP_SCOPES`
 
 ### Atmosphere
 - `GET /api/atmosphere` — `{total_points, current_level, next_level, progress_pct, bonus}`
