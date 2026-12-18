@@ -1,6 +1,9 @@
 import math
 from dataclasses import dataclass
 
+from santa.core.contracts import UserAtmosphereProfile
+from santa.models import User
+
 GLOBAL_LEVELS: tuple[tuple[int, float, str, float], ...] = (
     (1, 0.0, "Снежинка", 0.0),
     (2, 100.0, "Хлопушка", 0.05),
@@ -93,3 +96,19 @@ def next_personal_level(level: int) -> PersonalLevel | None:
         if candidate[0] == level + 1:
             return PersonalLevel(number=candidate[0], threshold=candidate[1], name=candidate[2], mult=candidate[3])
     return None
+
+
+def neutral_profile(user: User, active_count: int) -> UserAtmosphereProfile:
+    level = personal_level_by_number(user.personal_level)
+    next_level = next_personal_level(user.personal_level)
+    base_chance = 1.0 / active_count if active_count else 0.0
+    return UserAtmosphereProfile(
+        points=user.personal_points,
+        level=level.number,
+        level_name=level.name,
+        badge=level.name,
+        personal_mult=level.mult,
+        next_level_points=next_level.threshold if next_level is not None else None,
+        tickets=user.personal_points * level.mult,
+        chance=min(1.0, base_chance * level.mult),
+    )

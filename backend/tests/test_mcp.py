@@ -11,18 +11,20 @@ from fastapi import FastAPI
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult
+from support import latest_code, webhook_body, webhook_headers
 
 EXPECTED_TOOLS = {
     "capabilities",
     "audit_list",
     "auth_register",
     "auth_login",
+    "auth_verify",
     "auth_logout",
     "me_show",
     "me_donations",
     "me_gifts_received",
     "donations_create",
-    "payments_confirm",
+    "payments_mock_complete",
     "stats_show",
     "atmosphere_levels",
     "feed_list",
@@ -125,14 +127,29 @@ async def test_mcp_tools_call_lifecycle_and_audit(app: FastAPI) -> None:
                             {"nickname": "McpSanta", "email": "mcp1@example.com"},
                         )
                     )
+                    assert first == {"status": "code_sent"}
+                    first_verified = tool_json(
+                        await session.call_tool(
+                            "auth_verify",
+                            {"contact": "mcp1@example.com", "code": latest_code("mcp1@example.com")},
+                        )
+                    )
+                    assert first_verified["user"]["public_id"].startswith("Santa #")
+                    assert first_verified["session_token"]
                     second = tool_json(
                         await session.call_tool(
                             "auth_register",
                             {"nickname": "McpFriend", "email": "mcp2@example.com"},
                         )
                     )
-                    assert first["user"]["public_id"].startswith("Santa #")
-                    assert second["session_token"]
+                    assert second == {"status": "code_sent"}
+                    second_verified = tool_json(
+                        await session.call_tool(
+                            "auth_verify",
+                            {"contact": "mcp2@example.com", "code": latest_code("mcp2@example.com")},
+                        )
+                    )
+                    assert second_verified["session_token"]
                     created = tool_json(
                         await session.call_tool(
                             "donations_create",
@@ -143,12 +160,14 @@ async def test_mcp_tools_call_lifecycle_and_audit(app: FastAPI) -> None:
                             },
                         )
                     )
-                    confirmed = tool_json(
-                        await session.call_tool(
-                            "payments_confirm",
-                            {"contact": "mcp1@example.com", "payment_id": created["payment_id"]},
-                        )
+                    body = webhook_body(created["payment_id"], "succeeded")
+                    webhook = await mcp_http.post(
+                        f"http://127.0.0.1:{port}/api/v1/payments/webhook",
+                        content=body,
+                        headers=webhook_headers(body),
                     )
+                    assert webhook.status_code == 200, webhook.text
+                    confirmed = webhook.json()
                     assert confirmed["gift"]["status"] == "assigned"
                     me = tool_json(await session.call_tool("me_show", {"contact": "mcp1@example.com"}))
                     assert me["nickname"] == "McpSanta"
@@ -195,8 +214,8 @@ async def test_mcp_tools_call_lifecycle_and_audit(app: FastAPI) -> None:
                     for expected in (
                         "mcp.capabilities",
                         "mcp.auth_register",
+                        "mcp.auth_verify",
                         "mcp.donations_create",
-                        "mcp.payments_confirm",
                         "mcp.admin_results_freeze",
                         "mcp.admin_draw",
                         "draw_completed",

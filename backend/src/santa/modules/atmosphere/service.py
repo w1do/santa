@@ -1,6 +1,7 @@
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from santa.core.app import AppContext
@@ -34,25 +35,51 @@ class AtmosphereService:
             statement = statement.with_for_update()
         state = await session.scalar(statement)
         if state is None:
-            state = AtmosphereState(id=STATE_ID, total_points=0.0, current_level=1)
-            session.add(state)
-            await session.flush()
+            await session.execute(
+                insert(AtmosphereState)
+                .values(id=STATE_ID, total_points=0.0, current_level=1, updated_at=utcnow())
+                .on_conflict_do_nothing(index_elements=[AtmosphereState.id])
+            )
+            state = await session.scalar(statement)
+            if state is None:
+                raise RuntimeError("Строка атмосферы не создана")
         return state
 
     async def award(self, session: AsyncSession, user: User, amount_minor: int) -> AtmosphereAward:
         points_added = atmosphere_points(amount_minor)
-        state = await self.state(session, for_update=True)
-        level_before = state.current_level
-        computed = global_level_for(state.total_points + points_added).number
+        now = utcnow()
+        await session.execute(
+            insert(AtmosphereState)
+            .values(id=STATE_ID, total_points=0.0, current_level=1, updated_at=now)
+            .on_conflict_do_nothing(index_elements=[AtmosphereState.id])
+        )
+        total_points, level_before = (
+            await session.execute(
+                update(AtmosphereState)
+                .where(AtmosphereState.id == STATE_ID)
+                .values(total_points=AtmosphereState.total_points + points_added, updated_at=now)
+                .returning(AtmosphereState.total_points, AtmosphereState.current_level)
+            )
+        ).one()
+        computed = global_level_for(float(total_points)).number
         level_after = max(level_before, computed)
-        state.total_points = state.total_points + points_added
-        state.current_level = level_after
-        state.updated_at = utcnow()
-        personal_before = user.personal_level
-        user.personal_points = user.personal_points + points_added
-        personal_computed = personal_level_for(user.personal_points).number
+        if level_after != level_before:
+            await session.execute(
+                update(AtmosphereState).where(AtmosphereState.id == STATE_ID).values(current_level=level_after)
+            )
+        personal_points, personal_before = (
+            await session.execute(
+                update(User)
+                .where(User.id == user.id)
+                .values(personal_points=User.personal_points + points_added)
+                .returning(User.personal_points, User.personal_level)
+            )
+        ).one()
+        personal_computed = personal_level_for(float(personal_points)).number
         personal_after = max(personal_before, personal_computed)
-        user.personal_level = personal_after
+        if personal_after != personal_before:
+            await session.execute(update(User).where(User.id == user.id).values(personal_level=personal_after))
+        await session.refresh(user)
         global_level = global_level_by_number(level_after)
         personal_level = personal_level_by_number(personal_after)
         return AtmosphereAward(

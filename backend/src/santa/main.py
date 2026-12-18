@@ -12,9 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from santa.core.app import AppContext
 from santa.core.db import create_engine, create_session_factory
 from santa.core.errors import error_payload, register_error_handlers
+from santa.core.hub import RealtimeHub
 from santa.core.logs import configure_logging
-from santa.core.middleware import McpAuthMiddleware, SecurityHeadersMiddleware
+from santa.core.middleware import (
+    BodyLimitMiddleware,
+    McpAuthMiddleware,
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
 from santa.core.module import load_modules
+from santa.core.ratelimit import create_rate_limiter
 from santa.mcp_server import build_mcp_server
 from santa.settings import Settings
 
@@ -35,7 +42,15 @@ async def run_background(ctx: AppContext) -> None:
 def build_context(settings: Settings) -> tuple[AppContext, AsyncEngine]:
     configure_logging(settings.log_level)
     engine = create_engine(settings)
-    ctx = AppContext(settings=settings, session_factory=create_session_factory(engine))
+    ctx = AppContext(
+        settings=settings,
+        session_factory=create_session_factory(engine),
+        hub=RealtimeHub(
+            max_connections=settings.ws_total_connections,
+            max_per_ip=settings.ws_connections_per_ip,
+        ),
+        rate_limiter=create_rate_limiter(settings),
+    )
     return ctx, engine
 
 
@@ -71,9 +86,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if background_task is not None:
                 background_task.cancel()
                 await asyncio.gather(background_task, return_exceptions=True)
+            await ctx.rate_limiter.close()
             await engine.dispose()
 
-    app = FastAPI(title="santa", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="santa",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/docs" if resolved.docs_enabled else None,
+        redoc_url="/redoc" if resolved.docs_enabled else None,
+        openapi_url="/openapi.json" if resolved.docs_enabled else None,
+    )
     app.state.ctx = ctx
     app.state.engine = engine
     app.state.mcp = mcp_server
@@ -107,6 +130,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
     )
-    app.add_middleware(SecurityHeadersMiddleware, hsts=resolved.hsts)
-    app.mount("/", McpAuthMiddleware(mcp_asgi, resolved.mcp_token.get_secret_value()))
+    app.add_middleware(RateLimitMiddleware, settings=resolved, rate_limiter=ctx.rate_limiter)
+    app.add_middleware(BodyLimitMiddleware, max_body_bytes=resolved.max_body_bytes)
+    app.add_middleware(SecurityHeadersMiddleware, hsts=resolved.hsts, docs_enabled=resolved.docs_enabled)
+    app.mount("/", McpAuthMiddleware(mcp_asgi, ctx))
     return app

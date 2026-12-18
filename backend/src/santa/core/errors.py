@@ -1,3 +1,4 @@
+import math
 from typing import Any
 
 import structlog
@@ -36,9 +37,15 @@ INTERNAL_CODE = "internal"
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def handle_app_error(_: Request, exc: AppError) -> JSONResponse:
+        headers: dict[str, str] = {}
+        if exc.code == "rate_limited" and exc.details:
+            window_seconds = exc.details.get("window_seconds")
+            if isinstance(window_seconds, (int, float)):
+                headers["Retry-After"] = str(max(1, math.ceil(window_seconds)))
         return JSONResponse(
             status_code=exc.status_code,
             content=error_payload(exc.code, exc.message, exc.details),
+            headers=headers or None,
         )
 
     @app.exception_handler(RequestValidationError)

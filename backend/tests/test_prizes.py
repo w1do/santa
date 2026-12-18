@@ -3,7 +3,7 @@ import pytest
 from fastapi import FastAPI
 from support import admin_headers, donate, register
 
-from santa.core.levels import PRIZE_SHARES
+from santa.modules.prizes.service import PRIZE_SHARE_BP, SHARE_SCALE
 
 
 async def add_participants(
@@ -46,11 +46,11 @@ async def test_draw_with_ten_participants_and_repeat_conflict(
     assert [payout["user"]["public_id"] for payout in payouts] == expected_order
     for payout in payouts:
         rank = payout["rank"]
-        assert payout["share"] == pytest.approx(PRIZE_SHARES[rank])
-        assert payout["amount_minor"] == int(fund * PRIZE_SHARES[rank])
+        assert payout["share"] == pytest.approx(PRIZE_SHARE_BP[rank] / SHARE_SCALE)
+        assert payout["amount_minor"] > 0
         assert payout["status"] == "mock"
     assert [payout["rank"] for payout in payouts] == list(range(1, 11))
-    assert sum(payout["amount_minor"] for payout in payouts) <= fund
+    assert sum(payout["amount_minor"] for payout in payouts) == fund
     assert payouts[0]["amount_minor"] == int(fund * 0.40)
     assert payouts[1]["amount_minor"] == int(fund * 0.20)
     assert payouts[2]["amount_minor"] == int(fund * 0.10)
@@ -77,8 +77,8 @@ async def test_draw_with_seven_participants_splits_rest_seven_ways(
     assert draw.status_code == 200
     payouts = draw.json()["payouts"]
     assert len(payouts) == 7
-    assert payouts[3]["share"] == pytest.approx(0.30 / 7)
-    assert payouts[6]["share"] == pytest.approx(0.30 / 7)
+    assert payouts[3]["share"] == pytest.approx(PRIZE_SHARE_BP[4] / SHARE_SCALE)
+    assert payouts[6]["share"] == pytest.approx(PRIZE_SHARE_BP[7] / SHARE_SCALE)
     assert payouts[0]["share"] == pytest.approx(0.40)
     assert payouts[1]["share"] == pytest.approx(0.20)
     assert payouts[2]["share"] == pytest.approx(0.10)

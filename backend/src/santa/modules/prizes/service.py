@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Any, cast
 
 from sqlalchemy import func, select
@@ -9,10 +10,37 @@ from santa.core.config import CONFIG_ID, get_config
 from santa.core.contracts import Actor, DrawOutcome, LeaderboardContract
 from santa.core.errors import AppError
 from santa.core.events import DrawCompleted
-from santa.core.levels import PRIZE_SHARES
 from santa.core.schemas import DrawInfo, PayoutItem, PayoutPage, PayoutUser
 from santa.core.time import ensure_utc, utcnow
 from santa.models import Donation, Draw, Payout, User
+
+SHARE_SCALE = 100_000
+PRIZE_SHARE_BP: dict[int, int] = {1: 40_000, 2: 20_000, 3: 10_000}
+_REST_BP = 30_000
+_REST_RANKS = range(4, 11)
+_REST_BASE, _REST_REMAINDER = divmod(_REST_BP, len(_REST_RANKS))
+for _offset, _rank in enumerate(_REST_RANKS):
+    PRIZE_SHARE_BP[_rank] = _REST_BASE + (1 if _offset < _REST_REMAINDER else 0)
+
+
+def _prize_share(rank: int) -> Decimal:
+    return Decimal(PRIZE_SHARE_BP[rank]) / Decimal(SHARE_SCALE)
+
+
+def _allocate_amounts(total: int, weights: list[int]) -> list[int]:
+    total_weight = sum(weights)
+    if not weights or total <= 0 or total_weight <= 0:
+        return [0 for _ in weights]
+    amounts: list[int] = []
+    remainders: list[tuple[int, int]] = []
+    for index, weight in enumerate(weights):
+        raw = total * weight
+        amounts.append(raw // total_weight)
+        remainders.append((raw % total_weight, -index))
+    leftover = total - sum(amounts)
+    for _, negative_index in sorted(remainders, reverse=True)[:leftover]:
+        amounts[-negative_index] += 1
+    return amounts
 
 
 class PrizesService:
@@ -41,27 +69,37 @@ class PrizesService:
         prize_entries = boards.get("santa_index", [])
         pool = await session.scalar(select(func.coalesce(func.sum(Donation.amount_minor), 0)))
         total_pool = int(pool or 0)
-        fund_minor = int(total_pool * config.prize_fund_share)
+        fund_minor = int(Decimal(total_pool) * Decimal(config.prize_fund_share))
         draw = Draw(snapshot_id=CONFIG_ID, total_pool_minor=total_pool, fund_minor=fund_minor, created_at=now)
         session.add(draw)
         await session.flush()
-        payout_pairs: list[tuple[Payout, User]] = []
+        ranked_public_ids: list[tuple[int, str]] = []
         for rank, entry in enumerate(prize_entries[:10], start=1):
-            share = PRIZE_SHARES.get(rank)
-            if share is None:
+            if rank not in PRIZE_SHARE_BP:
                 continue
             public_id = self._entry_public_id(entry)
             if public_id is None:
                 continue
-            user = await session.scalar(select(User).where(User.public_id == public_id))
-            if user is None:
-                continue
+            ranked_public_ids.append((rank, public_id))
+        users_by_public_id: dict[str, User] = {}
+        if ranked_public_ids:
+            public_ids = [public_id for _, public_id in ranked_public_ids]
+            users = await session.scalars(select(User).where(User.public_id.in_(public_ids)))
+            users_by_public_id = {user.public_id: user for user in users}
+        winners = [
+            (rank, users_by_public_id[public_id])
+            for rank, public_id in ranked_public_ids
+            if public_id in users_by_public_id
+        ]
+        amounts = _allocate_amounts(fund_minor, [PRIZE_SHARE_BP[rank] for rank, _ in winners])
+        payout_pairs: list[tuple[Payout, User]] = []
+        for (rank, user), amount_minor in zip(winners, amounts, strict=True):
             payout = Payout(
                 draw_id=draw.id,
                 user_id=user.id,
                 rank=rank,
-                share=share,
-                amount_minor=int(fund_minor * share),
+                share=_prize_share(rank),
+                amount_minor=amount_minor,
                 status="mock",
                 created_at=now,
             )
@@ -89,7 +127,7 @@ class PrizesService:
                 draw_id=payout.draw_id,
                 rank=payout.rank,
                 user=PayoutUser(nickname=user.nickname, public_id=user.public_id),
-                share=payout.share,
+                share=float(payout.share),
                 amount_minor=payout.amount_minor,
                 status=payout.status,
                 created_at=ensure_utc(payout.created_at),
@@ -130,7 +168,7 @@ class PrizesService:
                 draw_id=payout.draw_id,
                 rank=payout.rank,
                 user=PayoutUser(nickname=user.nickname, public_id=user.public_id),
-                share=payout.share,
+                share=float(payout.share),
                 amount_minor=payout.amount_minor,
                 status=payout.status,
                 created_at=ensure_utc(payout.created_at),

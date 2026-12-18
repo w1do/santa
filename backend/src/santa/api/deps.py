@@ -1,5 +1,6 @@
+import ipaddress
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -32,13 +33,58 @@ ContextDep = Annotated[AppContext, Depends(get_context)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 
-def client_key(request: Request) -> str:
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def parse_trusted_proxies(values: Iterable[str]) -> list[IPNetwork]:
+    networks: list[IPNetwork] = []
+    for value in values:
+        try:
+            networks.append(ipaddress.ip_network(value, strict=False))
+        except ValueError:
+            continue
+    return networks
+
+
+def is_trusted_address(address: str, networks: list[IPNetwork]) -> bool:
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        parsed = parsed.ipv4_mapped
+    return any(parsed in network for network in networks)
+
+
+def normalize_client_address(address: str) -> str:
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(parsed, ipaddress.IPv6Address):
+        if parsed.ipv4_mapped is not None:
+            return str(parsed.ipv4_mapped)
+        return str(ipaddress.IPv6Network((parsed, 64), strict=False).network_address)
+    return str(parsed)
+
+
+def client_key(request: Request, trusted_proxies: Iterable[str] = ()) -> str:
     client = request.client
-    return client.host if client is not None else "unknown"
+    peer = client.host if client is not None else "unknown"
+    networks = parse_trusted_proxies(trusted_proxies)
+    if not networks or not is_trusted_address(peer, networks):
+        return normalize_client_address(peer)
+    header = request.headers.get("x-forwarded-for", "")
+    chain = [item.strip() for item in header.split(",") if item.strip()]
+    for address in reversed(chain):
+        if is_trusted_address(address, networks):
+            continue
+        return normalize_client_address(address)
+    return normalize_client_address(peer)
 
 
-def enforce_rate_limit(ctx: AppContext, key: str, limit: int, window_seconds: float) -> None:
-    if not ctx.rate_limiter.allow(key, limit=limit, window_seconds=window_seconds):
+async def enforce_rate_limit(ctx: AppContext, key: str, limit: int, window_seconds: float) -> None:
+    if not await ctx.rate_limiter.allow(key, limit=limit, window_seconds=window_seconds):
         raise AppError("rate_limited", "Слишком много запросов", 429, {"window_seconds": window_seconds})
 
 
