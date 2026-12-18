@@ -120,7 +120,7 @@ async def test_blocked_recipient_leaves_pool_and_gift_is_reassigned(
     gift_id = result["gift"]["id"]
     recipient = await register(client, "RecipientOne", "recipient1@example.com")
     admin = await admin_headers(client, app)
-    boss = await login(client, email="admin@santa.local")
+    boss = await login(client, email="boss@example.com")
     block = await client.post(
         f"/api/v1/admin/users/{recipient['user']['id']}/block",
         json={"reason": "Спам"},

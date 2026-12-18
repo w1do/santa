@@ -113,8 +113,10 @@ class PaymentIntentView:
 
 
 @dataclass(frozen=True)
-class PaymentOutcome:
+class PaymentWebhookOutcome:
     status: str
+    payment_id: str
+    user_id: int
     amount_minor: int
     message: str
 
@@ -126,14 +128,26 @@ class PaymentsContract(Protocol):
         user_id: int,
         amount_minor: int,
         message: str,
-        outcome: str,
     ) -> PaymentIntentView: ...
 
-    async def confirm_payment(self, session: AsyncSession, user_id: int, payment_id: str) -> PaymentOutcome: ...
+    async def apply_webhook(
+        self,
+        session: AsyncSession,
+        payment_id: str,
+        status: str,
+        event_id: str | None = None,
+    ) -> PaymentWebhookOutcome: ...
 
 
 class DonationsContract(Protocol):
-    async def confirm(self, session: AsyncSession, user: User, payment_id: str) -> DonationConfirmView: ...
+    async def fulfill(
+        self,
+        session: AsyncSession,
+        payment_id: str,
+        user_id: int,
+        amount_minor: int,
+        message: str,
+    ) -> DonationConfirmView: ...
 
     async def assign_pending(self, session: AsyncSession) -> int: ...
 

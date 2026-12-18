@@ -1,7 +1,21 @@
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -24,6 +38,7 @@ class User(Base):
     block_reason: Mapped[str | None] = mapped_column(String(255))
     personal_points: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     personal_level: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    contact_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     __table_args__ = (
@@ -45,6 +60,18 @@ class AuthSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class AuthChallenge(Base):
+    __tablename__ = "auth_challenges"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    contact: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    code_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 class Payment(Base):
     __tablename__ = "payments"
 
@@ -52,10 +79,12 @@ class Payment(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    outcome: Mapped[str] = mapped_column(String(16), nullable=False, default="success")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    provider_event_id: Mapped[str | None] = mapped_column(String(128), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (CheckConstraint("status IN ('pending', 'paid', 'failed')", name="status"),)
 
 
 class Donation(Base):
@@ -63,7 +92,12 @@ class Donation(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    payment_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False, unique=True)
+    payment_id: Mapped[UUID] = mapped_column(
+        PgUUID(as_uuid=True),
+        ForeignKey("payments.id", ondelete="RESTRICT"),
+        nullable=False,
+        unique=True,
+    )
     amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False, default="")
     points: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
@@ -84,6 +118,8 @@ class Gift(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="assigned")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
+    __table_args__ = (CheckConstraint("status IN ('assigned', 'unassigned')", name="status"),)
+
 
 class AtmosphereState(Base):
     __tablename__ = "atmosphere_state"
@@ -102,10 +138,14 @@ class AppConfig(Base):
     deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     reveal_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     draw_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    prize_fund_share: Mapped[float] = mapped_column(Float, nullable=False, default=0.30)
+    prize_fund_share: Mapped[Decimal] = mapped_column(Numeric(6, 5), nullable=False, default=Decimal("0.30"))
     goal_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=100_000_000)
     min_donation_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=100)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    __table_args__ = (
+        CheckConstraint("prize_fund_share >= 0 AND prize_fund_share <= 1", name="prize_fund_share_range"),
+    )
 
 
 class ResultsSnapshot(Base):
@@ -133,10 +173,15 @@ class Payout(Base):
     draw_id: Mapped[int] = mapped_column(ForeignKey("draws.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     rank: Mapped[int] = mapped_column(Integer, nullable=False)
-    share: Mapped[float] = mapped_column(Float, nullable=False)
+    share: Mapped[Decimal] = mapped_column(Numeric(6, 5), nullable=False)
     amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="mock")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    __table_args__ = (
+        CheckConstraint("share >= 0 AND share <= 1", name="share_range"),
+        CheckConstraint("status IN ('mock')", name="status"),
+    )
 
 
 class AuditLog(Base):
@@ -144,9 +189,11 @@ class AuditLog(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
-    actor_id: Mapped[int | None] = mapped_column(Integer)
+    actor_id: Mapped[int | None] = mapped_column(BigInteger)
     action: Mapped[str] = mapped_column(String(64), nullable=False)
     entity_type: Mapped[str | None] = mapped_column(String(32))
     entity_id: Mapped[str | None] = mapped_column(String(64))
     payload: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
+
+    __table_args__ = (CheckConstraint("actor_type IN ('user', 'admin', 'system', 'mcp')", name="actor_type"),)

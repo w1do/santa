@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import uuid4
@@ -9,22 +10,13 @@ class PaymentIntent:
     status: str
 
 
-@dataclass(frozen=True)
-class PaymentDecision:
-    status: str
-
-
 class PaymentProvider(Protocol):
-    async def create_payment(self, amount_minor: int, outcome: str) -> PaymentIntent: ...
-
-    async def confirm_payment(self, payment_id: str, outcome: str) -> PaymentDecision: ...
+    async def create_payment(self, amount_minor: int) -> PaymentIntent: ...
 
 
 class MockPaymentProvider:
-    async def create_payment(self, amount_minor: int, outcome: str) -> PaymentIntent:
+    async def create_payment(self, amount_minor: int) -> PaymentIntent:
         return PaymentIntent(payment_id=str(uuid4()), status="pending")
 
-    async def confirm_payment(self, payment_id: str, outcome: str) -> PaymentDecision:
-        if outcome == "fail":
-            return PaymentDecision(status="failed")
-        return PaymentDecision(status="succeeded")
+    def build_event(self, payment_id: str, status: str) -> bytes:
+        return json.dumps({"payment_id": payment_id, "status": status}, separators=(",", ":")).encode("utf-8")

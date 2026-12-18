@@ -16,13 +16,13 @@ def build_router(service: DonationService, ctx: AppContext) -> APIRouter:
         user: CurrentUser,
         session: SessionDep,
     ) -> DonationCreatedView:
-        enforce_rate_limit(
+        await enforce_rate_limit(
             ctx,
             f"donations:{user.id}",
             ctx.settings.rate_limit_donations_per_hour,
             3600.0,
         )
-        return await service.create(session, user, payload.amount_minor, payload.message, payload.outcome)
+        return await service.create(session, user, payload.amount_minor, payload.message)
 
     @router.get("/me/donations", response_model=DonationPage)
     async def my_donations(

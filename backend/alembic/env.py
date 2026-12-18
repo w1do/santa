@@ -1,4 +1,5 @@
 import asyncio
+import os
 import sys
 from logging.config import fileConfig
 
@@ -19,10 +20,19 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
+def get_database_url() -> str:
+    configured = config.get_main_option("sqlalchemy.url")
+    if configured:
+        return configured
+    environment_url = os.environ.get("SANTA_DATABASE_URL")
+    if environment_url:
+        return environment_url
+    return Settings.model_validate({}).database_url
+
+
 def run_migrations_offline() -> None:
-    settings = Settings.model_validate({})
     context.configure(
-        url=settings.database_url,
+        url=get_database_url(),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -44,8 +54,7 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
-    settings = Settings.model_validate({})
-    connectable = create_async_engine(settings.database_url, poolclass=pool.NullPool)
+    connectable = create_async_engine(get_database_url(), poolclass=pool.NullPool)
     try:
         async with connectable.connect() as connection:
             await connection.run_sync(do_run_migrations)

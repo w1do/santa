@@ -1,3 +1,4 @@
+import random
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -28,6 +29,8 @@ from santa.core.time import ensure_utc, utcnow
 from santa.models import Donation, Gift, User
 from santa.modules.donations.schemas import MAX_MESSAGE_LENGTH
 
+LEADERBOARD_CACHE_KEY = "leaderboard_cache"
+
 
 class DonationService:
     def __init__(self, ctx: AppContext) -> None:
@@ -39,7 +42,6 @@ class DonationService:
         user: User,
         amount_minor: int,
         message: str,
-        outcome: str,
     ) -> DonationCreatedView:
         if user.is_blocked:
             raise AppError("user_blocked", "Пользователь заблокирован", 403)
@@ -64,7 +66,7 @@ class DonationService:
         payments = self._ctx.services.find(PaymentsContract)
         if payments is None:
             raise AppError("conflict", "Модуль платежей выключен", 409)
-        intent = await payments.create_payment(session, user.id, amount_minor, message, outcome)
+        intent = await payments.create_payment(session, user.id, amount_minor, message)
         await record_audit(
             self._ctx,
             session,
@@ -81,25 +83,14 @@ class DonationService:
             amount_minor=intent.amount_minor,
         )
 
-    async def confirm(self, session: AsyncSession, user: User, payment_id: str) -> DonationConfirmView:
-        if user.is_blocked:
-            raise AppError("user_blocked", "Пользователь заблокирован", 403)
-        payments = self._ctx.services.find(PaymentsContract)
-        if payments is None:
-            raise AppError("conflict", "Модуль платежей выключен", 409)
-        outcome = await payments.confirm_payment(session, user.id, payment_id)
-        if outcome.status == "failed":
-            await record_audit(
-                self._ctx,
-                session,
-                Actor("user", user.id),
-                "payment_failed",
-                "payment",
-                payment_id,
-                {"amount_minor": outcome.amount_minor},
-            )
-            await session.commit()
-            raise AppError("payment_failed", "Платёж отклонён", 402, {"payment_id": payment_id})
+    async def fulfill(
+        self,
+        session: AsyncSession,
+        payment_id: str,
+        user_id: int,
+        amount_minor: int,
+        message: str,
+    ) -> DonationConfirmView:
         try:
             payment_uuid = UUID(payment_id)
         except ValueError:
@@ -112,13 +103,16 @@ class DonationService:
             level = await self._global_level(session)
             return self._confirm_view(existing, existing_gift, existing.points, level, False)
         atmosphere_service = self._ctx.services.find(AtmosphereContract)
-        points_added = atmosphere_points(outcome.amount_minor)
+        points_added = atmosphere_points(amount_minor)
         global_level = 1
         global_level_up = False
         global_level_name = ""
         global_bonus = 0.0
+        user = await session.get(User, user_id)
+        if user is None:
+            raise AppError("not_found", "Пользователь платежа не найден", 404)
         if atmosphere_service is not None:
-            award = await atmosphere_service.award(session, user, outcome.amount_minor)
+            award = await atmosphere_service.award(session, user, amount_minor)
             points_added = award.points_added
             global_level = award.global_level
             global_level_up = award.global_level_up
@@ -128,8 +122,8 @@ class DonationService:
         donation = Donation(
             user_id=user.id,
             payment_id=payment_uuid,
-            amount_minor=outcome.amount_minor,
-            message=outcome.message,
+            amount_minor=amount_minor,
+            message=message,
             points=points_added,
             created_at=now,
         )
@@ -140,13 +134,14 @@ class DonationService:
             donation_id=donation.id,
             donor_id=user.id,
             recipient_id=recipient_id,
-            amount_minor=outcome.amount_minor,
-            message=outcome.message,
+            amount_minor=amount_minor,
+            message=message,
             status="assigned" if recipient_id is not None else "unassigned",
             created_at=now,
         )
         session.add(gift)
         await session.flush()
+        session.info.pop(LEADERBOARD_CACHE_KEY, None)
         await record_audit(
             self._ctx,
             session,
@@ -256,14 +251,20 @@ class DonationService:
             .with_for_update(skip_locked=True)
         )
         gifts = list(await session.scalars(statement))
+        if not gifts:
+            return 0
+        pool = await self._recipient_pool(session)
         assigned = 0
         for gift in gifts:
-            recipient_id = await self._pick_recipient(session, gift.donor_id)
-            if recipient_id is None:
+            candidates = [user_id for user_id in pool if user_id != gift.donor_id]
+            if not candidates:
                 continue
+            recipient_id = random.choice(candidates)
             gift.recipient_id = recipient_id
             gift.status = "assigned"
             assigned += 1
+        if assigned:
+            session.info.pop(LEADERBOARD_CACHE_KEY, None)
         return assigned
 
     async def reassign_from_blocked(self, session: AsyncSession, user_id: int) -> int:
@@ -275,13 +276,26 @@ class DonationService:
             .with_for_update(skip_locked=True)
         )
         gifts = list(await session.scalars(statement))
+        if not gifts:
+            return 0
+        pool = await self._recipient_pool(session, exclude={user_id})
         changed = 0
         for gift in gifts:
-            replacement_id = await self._pick_recipient(session, gift.donor_id)
+            candidates = [candidate_id for candidate_id in pool if candidate_id != gift.donor_id]
+            replacement_id = random.choice(candidates) if candidates else None
             gift.recipient_id = replacement_id
             gift.status = "assigned" if replacement_id is not None else "unassigned"
             changed += 1
+        if changed:
+            session.info.pop(LEADERBOARD_CACHE_KEY, None)
         return changed
+
+    async def _recipient_pool(self, session: AsyncSession, exclude: set[int] | None = None) -> list[int]:
+        statement = select(User.id).where(User.is_blocked.is_(False)).order_by(User.id)
+        user_ids = list(await session.scalars(statement))
+        if exclude is None:
+            return user_ids
+        return [user_id for user_id in user_ids if user_id not in exclude]
 
     async def _pick_recipient(self, session: AsyncSession, donor_id: int) -> int | None:
         statement = (

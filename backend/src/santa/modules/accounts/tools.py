@@ -7,7 +7,7 @@ from santa.core.app import AppContext
 from santa.core.errors import AppError
 from santa.core.mcp import register_tool
 from santa.core.queries import resolve_user
-from santa.modules.accounts.schemas import clean_email, clean_phone
+from santa.modules.accounts.schemas import clean_contact, clean_email, clean_phone
 from santa.modules.accounts.service import AccountService, AuthResult
 
 
@@ -18,7 +18,7 @@ def auth_payload(result: AuthResult, user_payload: dict[str, Any]) -> dict[str, 
 def register_tools(mcp: FastMCP, ctx: AppContext, service: AccountService) -> None:
     tool = register_tool(mcp, ctx)
 
-    @tool("auth_register", "Регистрирует участника по нику и email или телефону, возвращает токен сессии.")
+    @tool("auth_register", "Регистрирует участника по нику и email или телефону и отправляет код подтверждения.")
     async def auth_register(
         nickname: Annotated[str, Field(description="Уникальный ник, 2..50 символов")],
         email: Annotated[str | None, Field(description="Email участника")] = None,
@@ -29,11 +29,10 @@ def register_tools(mcp: FastMCP, ctx: AppContext, service: AccountService) -> No
         if cleaned_email is None and cleaned_phone is None:
             raise AppError("validation_failed", "Нужен email или телефон", 422)
         async with ctx.session_factory() as session:
-            result = await service.register(session, nickname.strip(), cleaned_email, cleaned_phone)
-            me = await service.me(session, result.user)
-        return auth_payload(result, me.model_dump(mode="json"))
+            await service.register(session, nickname.strip(), cleaned_email, cleaned_phone)
+        return {"status": "code_sent"}
 
-    @tool("auth_login", "Входит в аккаунт по email или телефону без подтверждения кода.")
+    @tool("auth_login", "Отправляет код подтверждения на email или телефон участника.")
     async def auth_login(
         email: Annotated[str | None, Field(description="Email участника")] = None,
         phone: Annotated[str | None, Field(description="Телефон участника")] = None,
@@ -43,13 +42,26 @@ def register_tools(mcp: FastMCP, ctx: AppContext, service: AccountService) -> No
         if cleaned_email is None and cleaned_phone is None:
             raise AppError("validation_failed", "Нужен email или телефон", 422)
         async with ctx.session_factory() as session:
-            result = await service.login(session, cleaned_email, cleaned_phone)
+            await service.login(session, cleaned_email, cleaned_phone)
+        return {"status": "code_sent"}
+
+    @tool("auth_verify", "Проверяет код подтверждения контакта и выдаёт токен сессии.")
+    async def auth_verify(
+        contact: Annotated[str, Field(description="Email или телефон, на который отправлен код")],
+        code: Annotated[str, Field(description="Шестизначный код подтверждения")],
+    ) -> dict[str, Any]:
+        try:
+            cleaned_contact = clean_contact(contact)
+        except ValueError as error:
+            raise AppError("validation_failed", str(error), 422) from error
+        async with ctx.session_factory() as session:
+            result = await service.verify(session, cleaned_contact, code)
             me = await service.me(session, result.user)
         return auth_payload(result, me.model_dump(mode="json"))
 
     @tool("auth_logout", "Завершает сессию по токену.")
     async def auth_logout(
-        session_token: Annotated[str, Field(description="Токен сессии из auth_register или auth_login")],
+        session_token: Annotated[str, Field(description="Токен сессии из auth_verify")],
     ) -> dict[str, Any]:
         async with ctx.session_factory() as session:
             await service.logout(session, session_token)

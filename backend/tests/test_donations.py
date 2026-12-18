@@ -4,7 +4,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import func, select
-from support import admin_headers, bearer, donate, register
+from support import admin_headers, bearer, donate, register, send_webhook
 
 from santa.models import Donation, Gift, User
 
@@ -25,9 +25,16 @@ async def test_donation_100_rub_creates_gift_and_atmosphere_points(
     assert created.json()["status"] == "pending"
     assert created.json()["amount_minor"] == 10_000
     payment_id = created.json()["payment_id"]
-    confirmed = await client.post(f"/api/v1/payments/{payment_id}/confirm", headers=bearer(token))
+    history = await client.get("/api/v1/me/donations", headers=bearer(token))
+    assert history.json()["items"] == []
+    stats_before = (await client.get("/api/v1/stats")).json()
+    assert stats_before["collected_minor"] == 0
+    assert stats_before["gifts_count"] == 0
+    assert stats_before["atmosphere"]["points"] == 0.0
+    confirmed = await send_webhook(client, payment_id)
     assert confirmed.status_code == 200
     body = confirmed.json()
+    assert body["status"] == "paid"
     expected_points = 1 + math.log2(100)
     assert body["donation"]["amount_minor"] == 10_000
     assert body["donation"]["points"] == pytest.approx(expected_points)
@@ -77,6 +84,13 @@ async def test_donation_below_minimum_and_long_message(client: httpx.AsyncClient
     )
     assert long_message.status_code == 422
     assert long_message.json()["error"]["code"] == "validation_failed"
+    outcome = await client.post(
+        "/api/v1/donations",
+        json={"amount_minor": 1000, "outcome": "success"},
+        headers=headers,
+    )
+    assert outcome.status_code == 422
+    assert outcome.json()["error"]["code"] == "validation_failed"
     stats = (await client.get("/api/v1/stats")).json()
     assert stats["gifts_count"] == 0
     anonymous = await client.post("/api/v1/donations", json={"amount_minor": 1000})
@@ -84,22 +98,20 @@ async def test_donation_below_minimum_and_long_message(client: httpx.AsyncClient
 
 
 @pytest.mark.asyncio
-async def test_failed_payment_creates_nothing(client: httpx.AsyncClient) -> None:
+async def test_failed_webhook_creates_nothing(client: httpx.AsyncClient) -> None:
     donor = await register(client, "FailPay", "fail@example.com")
     await register(client, "Receiver3", "receiver3@example.com")
     headers = bearer(donor["session_token"])
     created = await client.post(
         "/api/v1/donations",
-        json={"amount_minor": 5000, "message": "Не пройдёт", "outcome": "fail"},
+        json={"amount_minor": 5000, "message": "Не пройдёт"},
         headers=headers,
     )
     assert created.status_code == 201
-    failed = await client.post(
-        f"/api/v1/payments/{created.json()['payment_id']}/confirm",
-        headers=headers,
-    )
-    assert failed.status_code == 402
-    assert failed.json()["error"]["code"] == "payment_failed"
+    failed = await send_webhook(client, created.json()["payment_id"], "failed")
+    assert failed.status_code == 200
+    assert failed.json()["status"] == "failed"
+    assert failed.json()["donation"] is None
     history = await client.get("/api/v1/me/donations", headers=headers)
     assert history.json()["items"] == []
     stats = (await client.get("/api/v1/stats")).json()
@@ -109,26 +121,39 @@ async def test_failed_payment_creates_nothing(client: httpx.AsyncClient) -> None
 
 
 @pytest.mark.asyncio
-async def test_confirm_is_idempotent_and_owned(client: httpx.AsyncClient) -> None:
+async def test_webhook_is_idempotent_and_rejects_bad_signature(client: httpx.AsyncClient) -> None:
     donor = await register(client, "Idem", "idem@example.com")
-    stranger = await register(client, "Stranger", "stranger@example.com")
     await register(client, "Receiver4", "receiver4@example.com")
     headers = bearer(donor["session_token"])
     created = await client.post("/api/v1/donations", json={"amount_minor": 1000}, headers=headers)
     payment_id = created.json()["payment_id"]
-    first = await client.post(f"/api/v1/payments/{payment_id}/confirm", headers=headers)
+    unsigned = await send_webhook(client, payment_id, secret=None)
+    assert unsigned.status_code == 401
+    wrong = await send_webhook(client, payment_id, secret="wrong-secret")
+    assert wrong.status_code == 401
+    first = await send_webhook(client, payment_id)
     assert first.status_code == 200
-    second = await client.post(f"/api/v1/payments/{payment_id}/confirm", headers=headers)
+    second = await send_webhook(client, payment_id)
     assert second.status_code == 200
     assert second.json()["donation"]["id"] == first.json()["donation"]["id"]
     assert second.json()["atmosphere"]["level_up"] is False
-    foreign = await client.post(
-        f"/api/v1/payments/{payment_id}/confirm",
-        headers=bearer(stranger["session_token"]),
-    )
-    assert foreign.status_code == 404
-    missing = await client.post("/api/v1/payments/not-a-uuid/confirm", headers=headers)
+    stats = (await client.get("/api/v1/stats")).json()
+    assert stats["gifts_count"] == 1
+    assert stats["collected_minor"] == 1000
+    history = await client.get("/api/v1/me/donations", headers=headers)
+    assert len(history.json()["items"]) == 1
+    missing = await send_webhook(client, "not-a-uuid")
     assert missing.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_client_confirm_endpoint_is_removed(client: httpx.AsyncClient) -> None:
+    donor = await register(client, "NoConfirm", "noconfirm@example.com")
+    headers = bearer(donor["session_token"])
+    created = await client.post("/api/v1/donations", json={"amount_minor": 1000}, headers=headers)
+    payment_id = created.json()["payment_id"]
+    response = await client.post(f"/api/v1/payments/{payment_id}/confirm", headers=headers)
+    assert response.status_code == 404
 
 
 @pytest.mark.asyncio

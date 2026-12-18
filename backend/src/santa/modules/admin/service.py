@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -167,7 +169,7 @@ class AdminService:
         config.deadline = ensure_utc(payload.deadline)
         config.reveal_at = ensure_utc(payload.reveal_at)
         config.draw_at = ensure_utc(payload.draw_at)
-        config.prize_fund_share = payload.prize_fund_share
+        config.prize_fund_share = Decimal(str(payload.prize_fund_share))
         config.goal_minor = payload.goal_minor
         config.min_donation_minor = payload.min_donation_minor
         config.updated_at = utcnow()
@@ -183,7 +185,7 @@ class AdminService:
                 "deadline": config.deadline.isoformat(),
                 "reveal_at": config.reveal_at.isoformat(),
                 "draw_at": config.draw_at.isoformat(),
-                "prize_fund_share": config.prize_fund_share,
+                "prize_fund_share": float(config.prize_fund_share),
                 "goal_minor": config.goal_minor,
                 "min_donation_minor": config.min_donation_minor,
             },
@@ -234,7 +236,7 @@ class AdminService:
             deadline=ensure_utc(config.deadline),
             reveal_at=ensure_utc(config.reveal_at),
             draw_at=ensure_utc(config.draw_at),
-            prize_fund_share=config.prize_fund_share,
+            prize_fund_share=float(config.prize_fund_share),
             goal_minor=config.goal_minor,
             min_donation_minor=config.min_donation_minor,
             updated_at=ensure_utc(config.updated_at),

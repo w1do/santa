@@ -1,6 +1,7 @@
 import re
+from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from santa.core.queries import normalize_email, normalize_phone
 from santa.core.schemas import MeView
@@ -37,6 +38,19 @@ def clean_phone(value: str | None) -> str | None:
     if not PHONE_PATTERN.match(cleaned):
         raise ValueError("Некорректный телефон")
     return cleaned
+
+
+def clean_contact(value: str) -> str:
+    cleaned = value.strip()
+    if "@" in cleaned:
+        email = clean_email(cleaned)
+        if email is None:
+            raise ValueError("Некорректный email")
+        return email
+    phone = clean_phone(cleaned)
+    if phone is None:
+        raise ValueError("Некорректный телефон")
+    return phone
 
 
 class RegisterRequest(BaseModel):
@@ -87,6 +101,21 @@ class LoginRequest(BaseModel):
         return self
 
 
+class VerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    contact: str = Field(max_length=255, description="Email или телефон, на который отправлен код")
+    code: str = Field(pattern=r"^\d{6}$", description="Шестизначный код подтверждения")
+
+    @field_validator("contact")
+    @classmethod
+    def validate_contact(cls, value: str) -> str:
+        return clean_contact(value)
+
+
+class CodeSentResponse(BaseModel):
+    status: Literal["code_sent"] = Field(description="Код подтверждения отправлен на контакт")
+
+
 class AuthResponse(BaseModel):
     user: MeView = Field(description="Профиль участника")
-    session_token: str = Field(description="Токен сессии для Authorization: Bearer")

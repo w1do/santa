@@ -1,4 +1,4 @@
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
@@ -13,20 +13,17 @@ from santa.modules.donations.service import DonationService
 def register_tools(mcp: FastMCP, ctx: AppContext, service: DonationService) -> None:
     tool = register_tool(mcp, ctx)
 
-    @tool("donations_create", "Создаёт моковый платёж на донат; донат и подарок появятся после payments_confirm.")
+    @tool("donations_create", "Создаёт платёж на донат; донат и подарок появятся после вебхука провайдера.")
     async def donations_create(
         contact: Annotated[str, Field(description="Email, телефон, ник или публичный ID дарителя")],
         amount_minor: Annotated[int, Field(description="Сумма доната в копейках, целое число", gt=0)],
         message: Annotated[
             str, Field(description="Сообщение дарителю, до 500 символов", max_length=MAX_MESSAGE_LENGTH)
         ] = "",
-        outcome: Annotated[
-            Literal["success", "fail"], Field(description="Исход мокового платежа при подтверждении")
-        ] = "success",
     ) -> dict[str, Any]:
         async with ctx.session_factory() as session:
             user = await resolve_user(session, contact)
-            result = await service.create(session, user, amount_minor, message, outcome)
+            result = await service.create(session, user, amount_minor, message)
         return result.model_dump(mode="json")
 
     @tool("me_donations", "Показывает донаты участника с подарками, новые первыми.")

@@ -7,17 +7,25 @@ from typing import Any
 import httpx
 
 API_URL = os.getenv("SANTA_DEMO_API_URL", "http://localhost:8300/api/v1")
-ADMIN_CONTACT = os.getenv("SANTA_DEMO_ADMIN_CONTACT", "admin@santa.local")
+PREDICTABLE_ADMIN_CONTACT = "admin@santa.local"
+
+
+def admin_contact() -> str:
+    contact = os.getenv("SANTA_DEMO_ADMIN_CONTACT", "").strip()
+    if not contact:
+        contacts = [item.strip() for item in os.getenv("SANTA_ADMIN_CONTACTS", "").split(",") if item.strip()]
+        contact = contacts[0] if contacts else ""
+    if not contact:
+        raise RuntimeError("SANTA_DEMO_ADMIN_CONTACT не задан: укажите явный контакт администратора для демо")
+    if contact.lower() == PREDICTABLE_ADMIN_CONTACT:
+        raise RuntimeError("SANTA_DEMO_ADMIN_CONTACT не может быть admin@santa.local: задайте явный контакт")
+    return contact
 
 
 def contact_payload(contact: str) -> dict[str, str]:
     if "@" in contact:
         return {"email": contact}
     return {"phone": contact}
-
-
-def bearer(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
 
 
 def config_payload(
@@ -45,7 +53,12 @@ async def call(
     expected: int = 200,
     **kwargs: Any,
 ) -> Any:
-    response = await client.request(method, url, **kwargs)
+    headers = dict(kwargs.pop("headers", {}) or {})
+    if method.upper() in ("POST", "PUT", "PATCH", "DELETE"):
+        csrf = client.cookies.get("santa_csrf")
+        if csrf:
+            headers.setdefault("X-CSRF-Token", csrf)
+    response = await client.request(method, url, headers=headers, **kwargs)
     if response.status_code != expected:
         raise RuntimeError(f"{method} {url}: {response.status_code} {response.text}")
     if response.status_code == 204:
@@ -53,11 +66,30 @@ async def call(
     return response.json()
 
 
+async def verify_contact(client: httpx.AsyncClient, contact: str) -> Any:
+    response = await client.get("/auth/dev/code", params={"contact": contact})
+    if response.status_code != 200:
+        raise RuntimeError(f"GET /auth/dev/code: {response.status_code} {response.text}")
+    code = str(response.json()["code"])
+    return await call(client, "POST", "/auth/verify", json={"contact": contact, "code": code})
+
+
+async def register_and_verify(client: httpx.AsyncClient, nickname: str, contact: str) -> Any:
+    payload = {"nickname": nickname, **contact_payload(contact)}
+    await call(client, "POST", "/auth/register", expected=202, json=payload)
+    return await verify_contact(client, contact)
+
+
 async def run_demo() -> int:
-    async with httpx.AsyncClient(base_url=API_URL, timeout=30.0) as client:
-        login = await call(client, "POST", "/auth/login", json=contact_payload(ADMIN_CONTACT))
-        admin_headers = bearer(login["session_token"])
-        config = await call(client, "GET", "/admin/config", headers=admin_headers)
+    contact = admin_contact()
+    async with (
+        httpx.AsyncClient(base_url=API_URL, timeout=30.0) as admin_client,
+        httpx.AsyncClient(base_url=API_URL, timeout=30.0) as donor_client,
+        httpx.AsyncClient(base_url=API_URL, timeout=30.0) as friend_client,
+    ):
+        suffix = secrets.token_hex(3)
+        await register_and_verify(admin_client, f"DemoAdmin{suffix}", contact)
+        config = await call(admin_client, "GET", "/admin/config")
         now = datetime.now(UTC)
         active_config = config_payload(
             config,
@@ -66,41 +98,28 @@ async def run_demo() -> int:
             now + timedelta(hours=3),
             now + timedelta(hours=4),
         )
-        await call(client, "PUT", "/admin/config", json=active_config, headers=admin_headers)
-        suffix = secrets.token_hex(3)
-        users: list[dict[str, Any]] = []
-        for index in (1, 2):
-            registered = await call(
-                client,
-                "POST",
-                "/auth/register",
-                expected=201,
-                json={
-                    "nickname": f"DemoSanta{suffix}{index}",
-                    "email": f"demo{suffix}{index}@santa.local",
-                },
-            )
-            users.append(registered)
-        donor = users[0]
-        donor_headers = bearer(donor["session_token"])
-        stats_before = await call(client, "GET", "/stats")
+        await call(admin_client, "PUT", "/admin/config", json=active_config)
+        users = [
+            await register_and_verify(donor_client, f"DemoSanta{suffix}1", f"demo{suffix}1@santa.local"),
+            await register_and_verify(friend_client, f"DemoSanta{suffix}2", f"demo{suffix}2@santa.local"),
+        ]
+        stats_before = await call(donor_client, "GET", "/stats")
         created = await call(
-            client,
+            donor_client,
             "POST",
             "/donations",
             expected=201,
-            headers=donor_headers,
             json={"amount_minor": 10_000, "message": "С наступающим!"},
         )
         confirmed = await call(
-            client,
+            donor_client,
             "POST",
-            f"/payments/{created['payment_id']}/confirm",
-            headers=donor_headers,
+            f"/payments/dev/mock-webhook/{created['payment_id']}",
+            params={"status": "succeeded"},
         )
-        stats_after = await call(client, "GET", "/stats")
-        feed = await call(client, "GET", "/feed", params={"limit": 3})
-        board = await call(client, "GET", "/leaderboard", params={"board": "amount"})
+        stats_after = await call(donor_client, "GET", "/stats")
+        feed = await call(donor_client, "GET", "/feed", params={"limit": 3})
+        board = await call(donor_client, "GET", "/leaderboard", params={"board": "amount"})
         points_delta = stats_after["atmosphere"]["points"] - stats_before["atmosphere"]["points"]
         final_config = config_payload(
             config,
@@ -109,11 +128,11 @@ async def run_demo() -> int:
             now,
             now,
         )
-        await call(client, "PUT", "/admin/config", json=final_config, headers=admin_headers)
-        frozen = await call(client, "POST", "/admin/results/freeze", headers=admin_headers)
-        drawn = await call(client, "POST", "/admin/draw", headers=admin_headers)
-        payouts = await call(client, "GET", "/admin/payouts", headers=admin_headers)
-        print(f"Пользователи: {len(users)}, регистрация и вход по контакту работают")
+        await call(admin_client, "PUT", "/admin/config", json=final_config)
+        frozen = await call(admin_client, "POST", "/admin/results/freeze")
+        drawn = await call(admin_client, "POST", "/admin/draw")
+        payouts = await call(admin_client, "GET", "/admin/payouts")
+        print(f"Пользователи: {len(users)}, регистрация и вход по коду работают")
         print(
             f"Донат: {created['amount_minor']} копеек, подарок #{confirmed['gift']['id']} "
             f"({confirmed['gift']['status']}), очки +{confirmed['atmosphere']['points_added']:.2f}"
