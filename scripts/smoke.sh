@@ -4,10 +4,41 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-if [ -f .env ]; then
-  set -a
-  . ./.env
-  set +a
+make env-perms >/dev/null
+
+set -a
+. ./.env
+set +a
+
+if [ "${1:-}" = "prod" ] || [ "${SMOKE_PROD:-0}" = "1" ]; then
+  base="${SMOKE_PROD_URL:-${NEXT_PUBLIC_SITE_URL:-}}"
+  if [ -z "$base" ]; then
+    echo "smoke prod: задайте SMOKE_PROD_URL или NEXT_PUBLIC_SITE_URL"
+    exit 1
+  fi
+  base="${base%/}"
+  curl_opts=(-sS)
+  if [ "${SMOKE_INSECURE:-0}" = "1" ]; then
+    curl_opts+=(-k)
+  fi
+  for path in /docs /redoc /openapi.json; do
+    code="$(curl "${curl_opts[@]}" -o /dev/null -w '%{http_code}' "${base}${path}" || true)"
+    if [ "$code" != "404" ]; then
+      echo "smoke prod: ${base}${path} вернул ${code} вместо 404"
+      exit 1
+    fi
+  done
+  headers="$(curl "${curl_opts[@]}" -D - -o /dev/null "${base}/" || true)"
+  if ! printf '%s\n' "$headers" | grep -qi '^strict-transport-security:'; then
+    echo "smoke prod: нет Strict-Transport-Security на ${base}/"
+    exit 1
+  fi
+  if ! printf '%s\n' "$headers" | grep -qi '^content-security-policy:'; then
+    echo "smoke prod: нет Content-Security-Policy на ${base}/"
+    exit 1
+  fi
+  echo "smoke prod ok: ${base} — /docs, /redoc, /openapi.json отвечают 404, заголовки безопасности на месте"
+  exit 0
 fi
 
 backend_port="${SANTA_BACKEND_PORT:-8300}"

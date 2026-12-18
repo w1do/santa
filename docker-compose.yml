@@ -7,18 +7,29 @@ x-logging: &default-logging
     max-file: "3"
 
 x-backend-env: &backend-env
+  SANTA_ENV: ${SANTA_ENV:-dev}
   SANTA_DATABASE_URL: "${SANTA_DATABASE_URL:?SANTA_DATABASE_URL не задан: скопируйте .env.example в .env}"
   SANTA_DATABASE_ECHO: ${SANTA_DATABASE_ECHO:-false}
   SANTA_MCP_TOKEN: "${SANTA_MCP_TOKEN:?SANTA_MCP_TOKEN не задан: скопируйте .env.example в .env}"
-  SANTA_ADMIN_CONTACTS: ${SANTA_ADMIN_CONTACTS:-admin@santa.local}
+  SANTA_ADMIN_CONTACTS: ${SANTA_ADMIN_CONTACTS:-}
+  SANTA_DEMO_ADMIN_CONTACT: ${SANTA_DEMO_ADMIN_CONTACT:-}
   SANTA_ENABLED_MODULES: ${SANTA_ENABLED_MODULES:-accounts,payments,donations,atmosphere,audit,feed,leaderboard,prizes,admin,realtime}
   SANTA_CORS_ORIGINS: ${SANTA_CORS_ORIGINS:-http://localhost:3300}
   SANTA_MCP_ALLOWED_HOSTS: ${SANTA_MCP_ALLOWED_HOSTS:-}
+  SANTA_TRUSTED_PROXIES: ${SANTA_TRUSTED_PROXIES:-}
+  SANTA_REDIS_URL: ${SANTA_REDIS_URL:-redis://redis:6379/0}
+  SANTA_DOCS_ENABLED: ${SANTA_DOCS_ENABLED:-true}
   SANTA_SESSION_TTL_DAYS: ${SANTA_SESSION_TTL_DAYS:-30}
   SANTA_COOKIE_SECURE: ${SANTA_COOKIE_SECURE:-false}
   SANTA_HSTS: ${SANTA_HSTS:-false}
   SANTA_RATE_LIMIT_AUTH_PER_MINUTE: ${SANTA_RATE_LIMIT_AUTH_PER_MINUTE:-30}
   SANTA_RATE_LIMIT_DONATIONS_PER_HOUR: ${SANTA_RATE_LIMIT_DONATIONS_PER_HOUR:-10}
+  SANTA_PAYMENT_WEBHOOK_SECRET: ${SANTA_PAYMENT_WEBHOOK_SECRET:-}
+  SANTA_PAYMENT_PROVIDER: ${SANTA_PAYMENT_PROVIDER:-mock}
+  SANTA_OTP_TTL_SECONDS: ${SANTA_OTP_TTL_SECONDS:-600}
+  SANTA_OTP_RESEND_SECONDS: ${SANTA_OTP_RESEND_SECONDS:-60}
+  SANTA_OTP_MAX_ATTEMPTS: ${SANTA_OTP_MAX_ATTEMPTS:-5}
+  SANTA_CONTACT_SENDER_URL: ${SANTA_CONTACT_SENDER_URL:-}
   SANTA_BACKGROUND_ENABLED: ${SANTA_BACKGROUND_ENABLED:-true}
   SANTA_BACKGROUND_INTERVAL_SECONDS: ${SANTA_BACKGROUND_INTERVAL_SECONDS:-15}
   SANTA_LOG_LEVEL: ${SANTA_LOG_LEVEL:-INFO}
@@ -33,17 +44,30 @@ x-backend: &backend
 
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
     environment:
       POSTGRES_USER: "${POSTGRES_USER:?POSTGRES_USER не задан: скопируйте .env.example в .env}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD не задан: скопируйте .env.example в .env}"
       POSTGRES_DB: "${POSTGRES_DB:?POSTGRES_DB не задан: скопируйте .env.example в .env}"
     ports:
-      - "${SANTA_POSTGRES_PORT:-5440}:5432"
+      - "127.0.0.1:${SANTA_POSTGRES_PORT:-5440}:5432"
     volumes:
       - santa_pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - santa_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -60,6 +84,7 @@ services:
 
   seed:
     <<: *backend
+    profiles: ["dev"]
     command: ["python", "-m", "santa.seed"]
     restart: "no"
     depends_on:
@@ -70,10 +95,12 @@ services:
     <<: *backend
     command: ["uvicorn", "santa.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
     ports:
-      - "${SANTA_BACKEND_PORT:-8300}:8000"
+      - "127.0.0.1:${SANTA_BACKEND_PORT:-8300}:8000"
     depends_on:
-      seed:
+      migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
       interval: 10s
@@ -90,12 +117,14 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8300/api/v1}
         NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-ws://localhost:8300/api/v1/ws}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3300}
     environment:
       BACKEND_URL: ${BACKEND_URL:-http://backend:8000}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8300/api/v1}
       NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-ws://localhost:8300/api/v1/ws}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3300}
     ports:
-      - "${SANTA_FRONTEND_PORT:-3300}:3000"
+      - "127.0.0.1:${SANTA_FRONTEND_PORT:-3300}:3000"
     depends_on:
       backend:
         condition: service_healthy
@@ -104,3 +133,4 @@ services:
 
 volumes:
   santa_pgdata:
+  santa_redisdata:

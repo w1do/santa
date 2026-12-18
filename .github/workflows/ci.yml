@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
         env:
           POSTGRES_USER: santa
           POSTGRES_PASSWORD: santa
@@ -35,8 +35,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
@@ -49,7 +49,9 @@ jobs:
       - name: Типы
         run: uv run mypy --strict src
       - name: Тесты
-        run: uv run pytest -q
+        run: |
+          uv run pytest -q
+          uv run python scripts/check_coverage.py
         env:
           SANTA_TEST_DATABASE_URL: postgresql+asyncpg://santa:santa@localhost:5432/santa_test
 
@@ -60,17 +62,19 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 12.25.1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Установить зависимости
         run: pnpm install --frozen-lockfile
+      - name: Аудит зависимостей
+        run: pnpm audit --prod --audit-level high
       - name: Линтер
         run: pnpm lint
       - name: Типы
@@ -82,11 +86,28 @@ jobs:
       - name: UI-тесты
         run: pnpm test:ui
 
+  pip-audit:
+    name: "Backend: pip-audit"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Экспорт зависимостей
+        run: uv export --frozen --no-dev --no-emit-project --format requirements-txt --no-hashes > requirements-audit.txt
+      - name: Аудит уязвимостей
+        run: uvx pip-audit --requirement requirements-audit.txt
+
   lighthouse:
     name: Lighthouse-бюджеты
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Подготовить .env
         run: make env
       - name: Поднять стек
@@ -104,10 +125,10 @@ jobs:
           docker compose ps
           docker compose logs --tail=150
           exit 1
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 12.25.1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: pnpm
@@ -129,15 +150,15 @@ jobs:
     name: E2E против живого стека
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Подготовить .env
         run: make env
       - name: Чистый запуск стека
         run: bash scripts/smoke.sh
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 12.25.1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: pnpm

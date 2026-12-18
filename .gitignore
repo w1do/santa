@@ -8,6 +8,7 @@ __pycache__/
 node_modules/
 .next/
 out/
-/648c0e58-*.png
+.coverage
+requirements-audit.txt
 .DS_Store
 .memory/
