@@ -79,7 +79,7 @@ export function UsersPanel() {
           <h2 id="admin-users-title" className="text-base font-bold text-ink">
             Пользователи
           </h2>
-          <p className="mt-0.5 text-xs text-faint">Поиск по нику, почте или телефону, блокировка нарушителей.</p>
+          <p className="mt-0.5 text-xs text-faint">Поиск по нику или почте, блокировка нарушителей.</p>
         </div>
         <form onSubmit={handleSearch} role="search" className="flex w-full max-w-sm items-center gap-2">
           <label htmlFor="admin-user-search" className="sr-only">
@@ -89,7 +89,7 @@ export function UsersPanel() {
             id="admin-user-search"
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
-            placeholder="Ник, email или телефон"
+            placeholder="Ник или email"
             className="h-10 min-w-0 flex-1"
           />
           <Button type="submit" variant="secondary" className="h-10 shrink-0 px-4">
@@ -160,7 +160,7 @@ export function UsersPanel() {
                           </div>
                         </div>
                       </td>
-                      <td className="py-2.5 pr-4 text-muted">{user.email ?? user.phone ?? "—"}</td>
+                      <td className="py-2.5 pr-4 text-muted">{user.email ?? "—"}</td>
                       <td className="py-2.5 pr-4">
                         <Badge tone={user.is_blocked ? "red" : "green"}>{user.is_blocked ? "Заблокирован" : "Активен"}</Badge>
                       </td>

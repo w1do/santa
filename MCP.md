@@ -13,28 +13,26 @@ MCP-сервер встроен в FastAPI и доступен по Streamable H
 
 ## Ошибки и подтверждения
 
-- Ошибка инструмента приходит как `ToolError` с JSON: `{"error":{"code","message","details"}}`; коды те же, что у REST: `validation_failed`, `not_found`, `unauthorized`, `forbidden`, `user_blocked`, `conflict`, `contact_taken`, `nickname_taken`, `payment_failed` (402), `donations_closed` (409), `already_drawn` (409), `confirmation_required`, `rate_limited` (429).
+- Ошибка инструмента приходит как `ToolError` с JSON: `{"error":{"code","message","details"}}`; коды те же, что у REST: `validation_failed`, `not_found`, `unauthorized`, `forbidden`, `user_blocked`, `conflict`, `nickname_taken`, `email_taken`, `invalid_credentials`, `payment_plan_not_found`, `payment_amount_mismatch`, `payment_return_url_unavailable`, `cms_unavailable`, `cms_unauthorized`, `cms_rate_limited`, `too_many_attempts`, `cms_not_found`, `cms_error`, `payment_failed` (402), `donations_closed` (409), `already_drawn` (409), `confirmation_required`, `rate_limited` (429).
 - Разрушительные инструменты (`admin_user_block`, `admin_results_freeze`, `admin_draw`) требуют `confirm=true`. Без него возвращают `confirmation_required` и ничего не меняют.
 - Каждый вызов инструмента пишет запись в `audit_log`: `actor_type=mcp`, `action=mcp.<имя>`, `payload={"outcome": "ok" | <код ошибки>, "key_prefix": "<первые 8 символов токена>"}`. Полное значение токена в аудит не попадает. Доменные изменения сервисы дополнительно пишут своими действиями (`draw_completed`, `results_frozen`, `config_updated`, `user_registered`, `donation_confirmed` и т.д.).
 - Секреты в payload аудита маскируются (`token`, `secret`, `password`, `csrf`).
-- Пользователь в инструментах задаётся параметром `contact`: email, телефон, ник или публичный ID (`Santa #482`). Ошибка — `not_found`.
+- Пользователь в инструментах задаётся параметром `contact`: email-зеркало из CMS, ник или публичный ID (`Santa #482`); телефон не используется. Ошибка — `not_found`. Вход и регистрация идут через CMS, visitor-токен CMS наружу не отдаётся.
 
-## Инструменты (26)
+## Инструменты (24)
 
 Первый вызов — `capabilities`: отдаёт проект, список доступных этому ключу инструментов, включённые модули и состояние сервисов (платежи, фон, лимиты).
 
 | Инструмент | Модуль | Scope | Аргументы | Назначение |
 |---|---|---|---|---|
 | `capabilities` | ядро | все | — | Возможности сервера, доступные инструменты, модули |
-| `auth_register` | accounts | `auth` | `nickname`, `email?`, `phone?` | Регистрация: создаёт челлендж и возвращает `{"status": "code_sent"}` без `session_token` |
-| `auth_login` | accounts | `auth` | `email?`, `phone?` | Отправляет код существующему контакту; ответ без `session_token` |
-| `auth_verify` | accounts | `auth` | `contact`, `code` | Проверяет код, возвращает `user` и `session_token` для MCP |
-| `auth_logout` | accounts | `auth` | `session_token` | Завершение сессии по токену из `auth_verify` |
+| `auth_register` | accounts | `auth` | `nickname`, `email`, `password` | Регистрация через CMS, локальный профиль с `cms_user_id`; возвращает `user` и `session_token` для MCP |
+| `auth_login` | accounts | `auth` | `email`, `password` | Вход через CMS; возвращает `user` и `session_token` для MCP |
+| `auth_logout` | accounts | `auth` | `session_token` | Завершение сессии Santa и best-effort CMS logout |
 | `me_show` | accounts | `auth` | `contact` | Личный кабинет: уровень, очки, тикеты, шанс, итоги |
 | `me_donations` | donations | `auth` | `contact`, `cursor?`, `limit?` (1..100, 20) | Донаты пользователя с подарками |
 | `me_gifts_received` | donations | `auth` | `contact`, `cursor?`, `limit?` (1..100, 20) | Полученные подарки; даритель скрыт до `reveal_at` |
-| `donations_create` | donations | `payments.write` | `contact`, `amount_minor`, `message?` (≤500) | Создаёт платёж `pending`; донат, подарок и очки — только после подписанного вебхука |
-| `payments_mock_complete` | payments | `payments.write` | `payment_id`, `status?` (`succeeded`/`failed`) | Только dev: проводит подписанное событие мока через общий обработчик вебхука; в prod инструмента нет |
+| `donations_create` | donations | `payments.write` | `contact`, `amount_minor`, `message?` (≤500) | Создаёт подписку на план-номинал CMS от имени владельца (`contact` резолвит локального пользователя и его сессию CMS) и локальный платёж `pending`; возвращает `redirect_url`; донат, подарок и очки — только после статуса CMS `succeeded`/`active` |
 | `stats_show` | atmosphere | `content.read` | — | Сборы, цель, атмосфера, фаза, даты, онлайн |
 | `atmosphere_levels` | atmosphere | `content.read` | — | Таблицы глобальных и личных уровней |
 | `feed_list` | feed | `content.read` | `cursor?`, `limit?` (1..100, 20) | Публичная лента; получатель скрыт до `reveal_at` |
@@ -62,15 +60,15 @@ curl -s http://localhost:8300/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"stats_show","arguments":{}}}'
 ```
 
-Сценарий агента: `auth_register` → `auth_verify` → `donations_create` → подписанный вебхук провайдера `POST /api/v1/payments/webhook` → `me_show` → `feed_list` → `leaderboard_show`; админка: `admin_config_update` → `admin_results_freeze(confirm=true)` → `admin_draw(confirm=true)` → `payouts_list`; проверка: `audit_list`.
+Сценарий агента: `auth_register` или `auth_login` → `donations_create` с `contact` → переход пользователя по `redirect_url` и подтверждение статуса CMS (опрос/фоновая сверка) → `me_show` → `feed_list` → `leaderboard_show`; админка: `admin_config_update` → `admin_results_freeze(confirm=true)` → `admin_draw(confirm=true)` → `payouts_list`; проверка: `audit_list`. Отдельного MCP-инструмента подтверждения оплаты нет: статус определяется только CMS.
 
 ## Соответствие REST и MCP
 
 | Действие | REST | MCP |
 |---|---|---|
-| Регистрация / вход / код / выход | `POST /auth/register`, `/auth/login`, `/auth/verify`, `/auth/logout` | `auth_register`, `auth_login`, `auth_verify`, `auth_logout` |
+| Регистрация / вход / выход | `POST /auth/register`, `/auth/login`, `/auth/logout` | `auth_register`, `auth_login`, `auth_logout` |
 | Профиль | `GET /me` | `me_show` |
-| Донат | `POST /donations` + подписанный `POST /payments/webhook` | `donations_create` |
+| Донат | `POST /donations` с `Idempotency-Key` + статус `GET /payments/{public_id}/status` | `donations_create` |
 | История | `GET /me/donations`, `GET /me/gifts/received` | `me_donations`, `me_gifts_received` |
 | Статистика и уровни | `GET /stats` | `stats_show`, `atmosphere_levels` |
 | Лента и подарок | `GET /feed`, `GET /gifts/{id}` | `feed_list`, `gifts_show` |
@@ -83,4 +81,4 @@ WebSocket (`/api/v1/ws`) — транспорт событий, отдельно
 
 ## Тест
 
-`backend/tests/test_mcp.py` поднимает ASGI-приложение и вызывает инструменты через MCP-клиент (`ClientSession` + Streamable HTTP): проверяет 401 без токена и с неверным токеном, список инструментов, `capabilities`, регистрацию с кодом, донат через вебхук, ленту, лидерборд, правку конфига, `confirmation_required` у `admin_results_freeze`/`admin_draw`, розыгрыш, выплаты, `not_found` у `gifts_show` и записи аудита `mcp.*`. `backend/tests/test_mcp_scopes.py` проверяет разбор scopes, скрытие и запрет инструментов вне scope, ротацию `SANTA_MCP_TOKEN`/`SANTA_MCP_TOKEN_PREVIOUS`, префикс токена в аудите и лимит MCP-вызовов.
+`backend/tests/test_mcp.py` поднимает ASGI-приложение и вызывает инструменты через MCP-клиент (`ClientSession` + Streamable HTTP): проверяет 401 без токена и с неверным токеном, список инструментов, `capabilities`, регистрацию и вход через `FakeCmsClient`, донат через подписку CMS, ленту, лидерборд, правку конфига, `confirmation_required` у `admin_results_freeze`/`admin_draw`, розыгрыш, выплаты, `not_found` у `gifts_show`, отсутствие `auth_verify`/`payments_mock_complete` и записи аудита `mcp.*`. `backend/tests/test_mcp_scopes.py` проверяет разбор scopes, скрытие и запрет инструментов вне scope, ротацию `SANTA_MCP_TOKEN`/`SANTA_MCP_TOKEN_PREVIOUS`, префикс токена в аудите и лимит MCP-вызовов.

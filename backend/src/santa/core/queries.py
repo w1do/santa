@@ -9,13 +9,6 @@ def normalize_email(value: str) -> str:
     return value.strip().lower()
 
 
-def normalize_phone(value: str) -> str:
-    cleaned = value.strip().replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
-    if cleaned and not cleaned.startswith("+"):
-        cleaned = f"+{cleaned}"
-    return cleaned
-
-
 async def find_user_by_reference(session: AsyncSession, reference: str) -> User | None:
     cleaned = reference.strip()
     if not cleaned:
@@ -24,7 +17,6 @@ async def find_user_by_reference(session: AsyncSession, reference: str) -> User 
     statement = select(User).where(
         or_(
             func.lower(User.email) == normalize_email(cleaned),
-            func.lower(User.phone) == normalize_phone(cleaned).lower(),
             func.lower(User.public_id) == lowered,
             func.lower(User.nickname) == lowered,
         )

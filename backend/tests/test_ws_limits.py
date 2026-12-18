@@ -2,11 +2,10 @@ import asyncio
 from typing import Any
 
 import pytest
-from conftest import build_settings, reset_schema
+from conftest import build_settings, create_test_app, reset_schema
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from santa.main import create_app
 from santa.settings import Settings
 
 ALLOWED_ORIGIN = {"Origin": "http://localhost:3300"}
@@ -25,7 +24,7 @@ def test_ws_limit_aliases_are_supported() -> None:
 
 
 def make_app(settings: Settings) -> TestClient:
-    application = create_app(settings)
+    application = create_test_app(settings)
     return TestClient(application)
 
 

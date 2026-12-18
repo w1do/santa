@@ -11,7 +11,9 @@ from santa.core.errors import AppError
 from santa.core.queries import resolve_session
 from santa.core.security import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE, hash_token
 from santa.core.time import utcnow
-from santa.models import User
+from santa.models import AuthSession, User
+from santa.modules.cms.client import CmsError, CmsUnauthorizedError
+from santa.modules.cms.mapping import to_app_error
 
 
 def get_context(request: Request) -> AppContext:
@@ -119,7 +121,39 @@ async def current_user(request: Request, session: SessionDep) -> User:
     user = await session.get(User, row.user_id)
     if user is None:
         raise AppError("unauthorized", "Сессия недействительна", 401)
+    await verify_cms_session(get_context(request), session, row)
     return user
+
+
+async def verify_cms_session(ctx: AppContext, session: AsyncSession, row: AuthSession) -> None:
+    cipher = ctx.token_cipher
+    if cipher is None or not row.cms_token_encrypted:
+        ctx.cms_session_cache.discard(row.token_hash)
+        await session.delete(row)
+        await session.commit()
+        raise AppError("unauthorized", "Сессия недействительна", 401)
+    cached = ctx.cms_session_cache.get(row.token_hash)
+    if cached is not None:
+        return
+    try:
+        cms_token = cipher.decrypt(row.cms_token_encrypted)
+    except ValueError:
+        ctx.cms_session_cache.discard(row.token_hash)
+        await session.delete(row)
+        await session.commit()
+        raise AppError("unauthorized", "Сессия недействительна", 401) from None
+    try:
+        cms_user = await ctx.cms.me(cms_token)
+    except CmsUnauthorizedError:
+        ctx.cms_session_cache.discard(row.token_hash)
+        await session.delete(row)
+        await session.commit()
+        raise AppError("unauthorized", "Сессия CMS истекла, войдите заново", 401) from None
+    except CmsError as error:
+        raise to_app_error(error) from error
+    if cms_user.blocked:
+        raise AppError("user_blocked", "Пользователь заблокирован", 403)
+    ctx.cms_session_cache.set(row.token_hash, cms_user)
 
 
 CurrentUser = Annotated[User, Depends(current_user)]

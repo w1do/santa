@@ -10,7 +10,6 @@ class AdminUserView(BaseModel):
     public_id: str = Field(description="Публичный ID вида Santa #482")
     nickname: str = Field(description="Ник участника")
     email: str | None = Field(description="Email")
-    phone: str | None = Field(description="Телефон")
     avatar_seed: str = Field(description="Сид аватара")
     is_admin: bool = Field(description="Роль администратора")
     is_blocked: bool = Field(description="Пользователь заблокирован")

@@ -6,7 +6,6 @@ export interface AdminUser {
   nickname?: string;
   avatar_seed?: string;
   email?: string | null;
-  phone?: string | null;
   is_admin?: boolean;
   is_blocked?: boolean;
   block_reason?: string | null;

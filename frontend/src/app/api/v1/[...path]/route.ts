@@ -4,7 +4,14 @@ import { forwardedClientHeaders } from "@/shared/api/forwarded";
 
 const backendUrl = (process.env.BACKEND_URL ?? "http://localhost:8300").replace(/\/+$/, "");
 
-const forwardedRequestHeaders = ["accept", "content-type", "cookie", "authorization", "x-csrf-token"];
+const forwardedRequestHeaders = [
+  "accept",
+  "content-type",
+  "cookie",
+  "authorization",
+  "x-csrf-token",
+  "idempotency-key",
+];
 
 function backendUnavailable() {
   return Response.json(

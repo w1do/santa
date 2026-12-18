@@ -1,7 +1,7 @@
 import ipaddress
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -78,7 +78,6 @@ class Settings(BaseSettings):
     rate_limit_public_per_minute: int = Field(
         default=120, ge=1, description="Лимит публичных ручек /feed, /stats, /leaderboard с адреса в минуту"
     )
-    rate_limit_webhook_per_minute: int = Field(default=60, ge=1, description="Лимит вебхука платежей с адреса в минуту")
     rate_limit_mcp_per_minute: int = Field(default=120, ge=1, description="Лимит MCP-вызовов с токена в минуту")
     max_body_bytes: int = Field(default=65536, ge=1, description="Максимальный размер тела HTTP-запроса в байтах")
     ws_max_message_bytes: int = Field(default=4096, ge=1, description="Максимальный размер входящего WS-сообщения")
@@ -88,25 +87,50 @@ class Settings(BaseSettings):
     )
     ws_max_connections: int | None = Field(default=None, ge=1, description="Синоним SANTA_WS_MAX_TOTAL_CONNECTIONS")
     ws_max_per_ip: int | None = Field(default=None, ge=1, description="Синоним SANTA_WS_MAX_CONNECTIONS_PER_IP")
-    payment_webhook_secret: SecretStr | None = Field(
-        default=None,
-        description="Секрет HMAC-SHA256 для подписи вебхука платежей",
-    )
-    payment_provider: Literal["mock", "http"] = Field(
-        default="mock",
-        description="Платёжный провайдер: mock только в dev, http — HTTP-совместимый",
-    )
-    otp_ttl_seconds: int = Field(default=600, ge=1, description="Срок жизни кода подтверждения в секундах")
-    otp_resend_seconds: int = Field(
-        default=60, ge=0, description="Пауза перед повторной отправкой кода подтверждения в секундах"
-    )
-    otp_max_attempts: int = Field(default=5, ge=1, description="Число попыток проверки кода подтверждения")
     auth_cleanup_interval_seconds: float = Field(
-        default=3600.0, ge=0, description="Период фоновой чистки истёкших сессий и челленджей"
+        default=3600.0, ge=0, description="Период фоновой чистки истёкших сессий"
     )
-    contact_sender_url: str | None = Field(
+    cms_api: str | None = Field(
         default=None,
-        description="URL HTTP-отправителя кодов подтверждения контакта",
+        validation_alias=AliasChoices("CMS_API", "SANTA_CMS_API"),
+        description="Базовый адрес headless CMS API",
+    )
+    cms_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("CMS_ID", "SANTA_CMS_ID"),
+        description="Идентификатор проекта в CMS",
+    )
+    cms_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("CMS_API_KEY", "SANTA_CMS_API_KEY"),
+        description="Ключ проекта CMS для заголовка X-Api-Key",
+    )
+    cms_token_key: SecretStr | None = Field(
+        default=None,
+        description="Ключ Fernet для шифрования токена посетителя CMS в auth_sessions",
+    )
+    cms_fake: bool = Field(
+        default=False,
+        description="Встроенная fake CMS для dev/e2e; в prod запрещена",
+    )
+    cms_session_cache_seconds: float = Field(
+        default=30.0,
+        ge=0,
+        description="TTL in-memory кэша проверки сессии CMS в секундах; 0 — выключен",
+    )
+    cms_timeout_seconds: float = Field(default=5.0, gt=0, description="Таймаут запроса к CMS в секундах")
+    cms_retry_attempts: int = Field(default=4, ge=1, description="Попыток запроса к CMS при 429, 5xx и сбоях сети")
+    cms_retry_base_seconds: float = Field(
+        default=0.2, ge=0, description="Базовая пауза экспоненциального backoff к CMS"
+    )
+    cms_retry_max_seconds: float = Field(default=3.0, ge=0, description="Максимальная пауза backoff к CMS")
+    payment_ttl_seconds: int = Field(
+        default=86400, ge=1, description="Через сколько секунд pending-платёж считать истёкшим"
+    )
+    payment_return_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("SANTA_PAYMENT_RETURN_URL", "PAYMENT_RETURN_URL"),
+        description="URL возврата посетителя после оплаты на сайте проекта",
     )
     background_enabled: bool = Field(default=True, description="Запускать фоновую фиксацию и розыгрыш")
     background_interval_seconds: float = Field(
@@ -123,7 +147,8 @@ class Settings(BaseSettings):
         is_prod = data.get("env", "prod") == "prod"
         data.setdefault("cookie_secure", is_prod)
         data.setdefault("hsts", is_prod)
-        data.setdefault("payment_provider", "http" if is_prod else "mock")
+        if not is_prod:
+            data.setdefault("payment_return_url", "http://localhost:3300/")
         return data
 
     @field_validator(
@@ -189,13 +214,13 @@ class Settings(BaseSettings):
             raise ValueError(f"некорректные адреса доверенных прокси: {', '.join(invalid)}")
         return value
 
-    @field_validator("contact_sender_url")
+    @field_validator("cms_api", "cms_id", "payment_return_url", mode="before")
     @classmethod
-    def clean_contact_sender_url(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        return cleaned or None
+    def clean_optional_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
 
     @field_validator("redis_url", mode="before")
     @classmethod
@@ -210,6 +235,8 @@ class Settings(BaseSettings):
         if self.mcp_token is None and not self.mcp_tokens:
             raise ValueError("нужен SANTA_MCP_TOKEN или SANTA_MCP_TOKENS")
         if self.env != "prod":
+            if not self.payment_return_url:
+                self.payment_return_url = "http://localhost:3300/donate/return"
             return self
         unsafe: list[str] = []
         if not self.cookie_secure:
@@ -226,13 +253,18 @@ class Settings(BaseSettings):
             unsafe.append("SANTA_MCP_SCOPES")
         if not self.redis_url:
             unsafe.append("SANTA_REDIS_URL")
-        if not self.contact_sender_url:
-            unsafe.append("SANTA_CONTACT_SENDER_URL")
-        webhook_secret = self.payment_webhook_secret.get_secret_value() if self.payment_webhook_secret else ""
-        if len(webhook_secret) < 32:
-            unsafe.append("SANTA_PAYMENT_WEBHOOK_SECRET (не короче 32 символов)")
-        if self.payment_provider == "mock":
-            unsafe.append("SANTA_PAYMENT_PROVIDER не mock")
+        if not self.cms_api:
+            unsafe.append("CMS_API")
+        if not self.cms_id:
+            unsafe.append("CMS_ID")
+        if self.cms_api_key is None or not self.cms_api_key.get_secret_value():
+            unsafe.append("CMS_API_KEY")
+        if self.cms_token_key is None or not self.cms_token_key.get_secret_value():
+            unsafe.append("SANTA_CMS_TOKEN_KEY")
+        if not self.payment_return_url:
+            unsafe.append("SANTA_PAYMENT_RETURN_URL")
+        if self.cms_fake:
+            unsafe.append("SANTA_CMS_FAKE=false")
         if self.docs_enabled:
             unsafe.append("SANTA_DOCS_ENABLED=false")
         if _database_password(self.database_url) in (None, "", "santa"):

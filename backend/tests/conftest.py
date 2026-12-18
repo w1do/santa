@@ -2,20 +2,20 @@ import asyncio
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 import pytest_asyncio
 from alembic.config import Config
+from fakes import FakeCmsClient
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
-from support import PAYMENT_WEBHOOK_SECRET, SENT_CODES
 
 from alembic import command
 from santa.core.db import Base
 from santa.main import create_app
-from santa.modules.accounts.sender import LogContactSender
 from santa.settings import Settings
 
 TEST_DATABASE_URL = os.getenv(
@@ -23,6 +23,7 @@ TEST_DATABASE_URL = os.getenv(
     "postgresql+asyncpg://santa:santa@localhost:5440/santa_test",
 )
 MCP_TOKEN = "test-mcp-token-0123456789"
+PASSWORD = "password123"
 
 
 def build_settings() -> Settings:
@@ -31,12 +32,10 @@ def build_settings() -> Settings:
         database_url=TEST_DATABASE_URL,
         mcp_token=MCP_TOKEN,
         env="dev",
-        payment_webhook_secret=PAYMENT_WEBHOOK_SECRET,
         admin_contacts=["boss@example.com"],
         cors_origins=["http://localhost:3300"],
         rate_limit_auth_per_minute=10000,
         rate_limit_donations_per_hour=10000,
-        otp_resend_seconds=0,
         background_enabled=False,
         log_level="WARNING",
     )
@@ -66,9 +65,16 @@ async def reset_schema(settings: Settings) -> None:
     engine = create_async_engine(settings.database_url)
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.drop_all)
+        await connection.execute(text("DROP TABLE IF EXISTS auth_challenges"))
         await connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
     await engine.dispose()
     await asyncio.to_thread(run_alembic, settings.database_url, "upgrade")
+
+
+def create_test_app(settings: Settings, cms: Any | None = None) -> FastAPI:
+    application = create_app(settings)
+    application.state.ctx.cms = cms if cms is not None else FakeCmsClient()
+    return application
 
 
 @pytest.fixture(autouse=True)
@@ -76,18 +82,6 @@ def isolate_santa_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
         if name.startswith("SANTA_"):
             monkeypatch.delenv(name)
-
-
-@pytest.fixture(autouse=True)
-def capture_contact_codes(monkeypatch: pytest.MonkeyPatch) -> None:
-    SENT_CODES.clear()
-    original_send = LogContactSender.send
-
-    async def fake_send(self: LogContactSender, contact: str, code: str) -> None:
-        SENT_CODES.setdefault(contact, []).append(code)
-        await original_send(self, contact, code)
-
-    monkeypatch.setattr(LogContactSender, "send", fake_send)
 
 
 @pytest.fixture
@@ -98,7 +92,7 @@ def settings() -> Settings:
 @pytest_asyncio.fixture
 async def app(settings: Settings) -> AsyncIterator[FastAPI]:
     await reset_schema(settings)
-    application = create_app(settings)
+    application = create_test_app(settings, FakeCmsClient())
     async with application.router.lifespan_context(application):
         yield application
 

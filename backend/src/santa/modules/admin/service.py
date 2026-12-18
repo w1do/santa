@@ -53,7 +53,6 @@ class AdminService:
                 or_(
                     User.nickname.ilike(pattern, escape="\\"),
                     User.email.ilike(pattern, escape="\\"),
-                    User.phone.ilike(pattern, escape="\\"),
                     User.public_id.ilike(pattern, escape="\\"),
                 )
             )
@@ -220,7 +219,6 @@ class AdminService:
             public_id=user.public_id,
             nickname=user.nickname,
             email=user.email,
-            phone=user.phone,
             avatar_seed=user.avatar_seed,
             is_admin=user.is_admin,
             is_blocked=user.is_blocked,

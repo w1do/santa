@@ -11,6 +11,7 @@ from santa.core.schemas import (
     FeedPage,
     GiftDetail,
     LeaderboardView,
+    PaymentStatusView,
     PayoutItem,
     PayoutPage,
     StatsView,
@@ -110,15 +111,8 @@ class PaymentIntentView:
     payment_id: str
     status: str
     amount_minor: int
-
-
-@dataclass(frozen=True)
-class PaymentWebhookOutcome:
-    status: str
-    payment_id: str
-    user_id: int
-    amount_minor: int
-    message: str
+    redirect_url: str | None = None
+    reused: bool = False
 
 
 class PaymentsContract(Protocol):
@@ -128,15 +122,13 @@ class PaymentsContract(Protocol):
         user_id: int,
         amount_minor: int,
         message: str,
+        idempotency_key: str,
+        return_url: str | None,
     ) -> PaymentIntentView: ...
 
-    async def apply_webhook(
-        self,
-        session: AsyncSession,
-        payment_id: str,
-        status: str,
-        event_id: str | None = None,
-    ) -> PaymentWebhookOutcome: ...
+    async def payment_status(self, session: AsyncSession, user_id: int, payment_id: str) -> PaymentStatusView: ...
+
+    async def reconcile_pending(self, session: AsyncSession) -> int: ...
 
 
 class DonationsContract(Protocol):

@@ -1,0 +1,41 @@
+# Proposal
+
+## Why
+Аутентификация и платежи Santa сейчас замкнуты на собственную инфраструктуру: вход по OTP с `auth_challenges` и `ContactSender`, оплата через `PaymentProvider` и подписанный вебхук `POST /api/v1/payments/webhook`. Заказчик переводит регистрацию, хранение пользователей и приём оплаты в headless CMS w1do по контракту `https://backend.w1do.ru/api/docs/openapi.json`: посетитель регистрируется и входит по email и паролю, получает Bearer-токен поверх проектного `X-Api-Key`, а донат оформляется как подписка на план-номинал. Собственные OTP, отправитель кодов, челленджи, телефон, вебхук и HMAC после перехода не нужны и должны быть удалены, чтобы не осталось обходного пути, не связанного с CMS.
+
+## What Changes
+- Пользователи и вход: регистрация и вход выполняются через CMS visitor auth (`POST /api/v1/auth/register`, `/login`, `/me`, `/logout`) server-to-server с `X-Api-Key`; пароль хранится только в CMS. Santa хранит локальный профиль (`nickname`, очки, подарки, `is_admin`, публичный ID) с привязкой `users.cms_user_id` и зеркалом email для админских списков и `SANTA_ADMIN_CONTACTS`.
+- Сессия Santa остаётся прежней для браузера: случайный токен в БД только как SHA-256, cookie `santa_session` (HttpOnly, SameSite=Lax) и `santa_csrf` с double-submit `X-CSRF-Token`. Токен посетителя CMS хранится только на сервере в `auth_sessions` в зашифрованном виде (Fernet, `SANTA_CMS_TOKEN_KEY`) и в браузер не попадает.
+- Удаляются `auth_challenges`, `ContactSender`, OTP-настройки, dev-эндпоинт кода, `POST /auth/verify`, телефон и `contact_verified_at`; `POST /auth/register` принимает `{email, password, nickname}`, `POST /auth/login` — `{email, password}`.
+- Платежи: планы-номиналы (100/500/1000 ₽ и т.д.) заводятся в CMS через admin API/MCP оператором. `POST /api/v1/donations` принимает `{amount_minor, message, return_url?}` и необязательный заголовок `Idempotency-Key`, сопоставляет `amount_minor` с активным планом CMS (цена в копейках, валюта RUB) и вызывает `POST /api/v1/pay/subscriptions` с `plan_code` и `return_url`; клиенту возвращается `payment.redirect_url`, начислений на этом шаге нет. Если `return_url` не передан, используется `SANTA_PAYMENT_RETURN_URL`.
+- Подтверждение оплаты — опрос статуса, а не вебхук: фоновая сверка в `run_background` и синхронная проверка `GET /api/v1/payments/{public_id}/status` при возврате пользователя. Донат, подарок, очки, тикет и событие `DonationConfirmed` создаются только после подтверждённого CMS-статуса `succeeded` или `active`, один раз и под блокировкой платежа.
+- Так как интервал плана в CMS только `day|month|year`, подписка может продлеваться: после подтверждённой оплаты Santa отменяет её (`POST /api/v1/pay/subscriptions/{subscription}/cancel`) и повторяет отмену фоном; повторные списания по той же подписке не создают новых донатов, подарков и очков.
+- Неоплаченный платёж живёт `SANTA_PAYMENT_TTL_SECONDS` (по умолчанию 24 часа); по истечении получает статус `expired` без побочных эффектов. Если у владельца платежа нет свежей сессии, платёж ждёт и затем истекает по TTL.
+- Вебхук и всё вокруг него удаляются: `POST /api/v1/payments/webhook`, dev-моки, подпись `X-Santa-Signature`/HMAC, `SANTA_PAYMENT_WEBHOOK_SECRET`, `SANTA_PAYMENT_PROVIDER`, MCP `payments_mock_complete` и `auth_verify`.
+- Клиент CMS — отдельный серверный адаптер: единая точка запросов с `X-Api-Key`, таймаутами и ретраями, обработкой 429 с `Retry-After` или экспоненциальным backoff с джиттером и лимитом, маппингом ошибок CMS в доменные ошибки Santa; браузер с CMS не общается и CORS для CMS не используется.
+
+## Capabilities
+
+### New Capabilities
+- `cms-client`: серверный HTTP-клиент headless CMS, конфигурация `CMS_*`, заголовки `X-Api-Key` и visitor Bearer, шифрование и хранение токена посетителя, таймауты, ретраи, 429/backoff, маппинг ошибок, `FakeCmsClient` для тестов.
+- `cms-visitor-auth`: регистрация и вход по email+паролю через CMS, локальный профиль с `cms_user_id`, сессия Santa и CSRF, срок токена CMS и инвалидация сессии по 401, выход, админ по email, удаление passwordless-аутентификации.
+- `cms-payments`: планы-номиналы CMS, создание доната через подписку с `Idempotency-Key` и `redirect_url`, подтверждение статуса опросом и фоновой сверкой, эффекты только после `succeeded`/`active`, идемпотентность по `Idempotency-Key` и `cms_payment_id`, TTL неоплаченного платежа, отмена рекуррентной подписки, удаление вебхука.
+
+### Modified Capabilities
+- `passwordless-auth`: capability из change #85 удаляется целиком — OTP-подтверждение контакта, `auth_challenges`, `ContactSender`, `POST /auth/verify`, dev-код, вход по телефону и роль админа по подтверждённому контакту заменяются `cms-visitor-auth`. В `specs/passwordless-auth/spec.md` фиксируется REMOVED Requirements.
+- `payments-webhook`: capability из change #85 удаляется целиком — создание платежа без исхода, подписанный вебхук, идемпотентность по `event_id`, мок-провайдер и начисление по `paid` заменяются `cms-payments`. В `specs/payments-webhook/spec.md` фиксируется REMOVED Requirements.
+
+## Impact
+- Backend: новый `modules/cms/client.py` (протокол и HTTP-клиент), `settings.py` (CMS_*, `SANTA_CMS_TOKEN_KEY`, `SANTA_PAYMENT_TTL_SECONDS`, удаление OTP/webhook/contact sender/провайдера), `models.py` (`users.cms_user_id`, `auth_sessions.cms_token_encrypted`, новые поля `payments`, удаление `auth_challenges`, `users.phone`, `contact_verified_at`, `provider_event_id`), `modules/accounts` (CMS-вход, профиль, MCP), `modules/payments` (CMS-подписка, сверка, отмена, удаление вебхука/мока), `modules/donations` (создание через CMS и эффекты по подтверждению), `main.py` (фоновая сверка в `run_background`), `seed.py`, Alembic-миграция.
+- Frontend: `features/auth` и `/enter` — email+пароль и ник вместо ввода кода; `features/donate` и `widgets/home-landing` — номиналы, `Idempotency-Key`, переход по `redirect_url`, состояние возврата и опрос `GET /payments/{public_id}/status`; типы API, удаление dev-кода и ожидания уведомления.
+- Конфигурация и deploy: `.env.example`, `docker-compose.yml`, `docker-compose.prod.yml`, `Makefile`, `scripts/smoke.sh` — CMS-переменные (`CMS_API`, `CMS_ID`, `CMS_API_KEY`, `SANTA_CMS_TOKEN_KEY`, `SANTA_CMS_TIMEOUT_SECONDS`, `SANTA_CMS_RETRY_ATTEMPTS`, `SANTA_CMS_RETRY_BASE_SECONDS`, `SANTA_CMS_RETRY_MAX_SECONDS`), `SANTA_PAYMENT_TTL_SECONDS`, `SANTA_PAYMENT_RETURN_URL`; удаление старых настроек; в prod обязательны `CMS_API`, `CMS_ID`, `CMS_API_KEY`, `SANTA_CMS_TOKEN_KEY`, `SANTA_PAYMENT_RETURN_URL`; без CORS к CMS.
+- Тесты: `FakeCmsClient` в `backend/tests/fakes.py`, `test_cms_client.py`, `test_payments_cms.py`, обновлённые `test_auth.py`, `conftest.py`, миграционные, MCP, Playwright и e2e живого стека.
+- Ломающие изменения: `POST /auth/register` требует `nickname`, `email`, `password` и отвечает 200 с cookie и `user`; `POST /auth/login` принимает `email`, `password`; `POST /auth/verify`, `GET /auth/dev/code`, `POST /payments/webhook`, `POST /payments/dev/mock-webhook/{payment_id}`, MCP `auth_verify` и `payments_mock_complete` удалены; `POST /donations` возвращает `redirect_url`, начисления идут по статусу CMS; появился `GET /payments/{public_id}/status`; `SANTA_PAYMENT_WEBHOOK_SECRET`, `SANTA_PAYMENT_PROVIDER`, `SANTA_OTP_*`, `SANTA_CONTACT_SENDER_URL`, `SANTA_RATE_LIMIT_WEBHOOK_PER_MINUTE` больше не действуют.
+- Документация: `ARCHITECTURE.md` (аутентификация, платежи, фоновые задачи, внешние вызовы, БД, env-таблица, deploy), `docs/TZ.md` (FR-01, FR-02, FR-110–FR-115, FR-140–FR-144, NFR-12, модель данных, API, edge cases, критерии), `README.md`, `MAP.md`, `STRUCTURE.md`, `MCP.md`.
+
+## Критерии приёмки
+- Без подтверждённого CMS-статуса `succeeded`/`active` не создаются донат, подарок, очки атмосферы, тикеты и аудит `donation_confirmed`.
+- Идемпотентность по `Idempotency-Key` и `cms_payment_id`: повтор запроса, опроса и фоновой сверки не создаёт второй платёж, донат, подарок или начисление.
+- Тесты используют `FakeCmsClient` и не ходят в реальный CMS; `make lint`, `make test` и Playwright проходят.
+- Закрыты хвосты #85: e2e против живого стека и повторный самоаудит не ниже 7/10 без критических и высоких находок.
+- `ARCHITECTURE.md`, `docs/TZ.md` и env-таблица синхронизированы с кодом; в актуальном описании нет Webhook/HMAC/OTP/ContactSender.

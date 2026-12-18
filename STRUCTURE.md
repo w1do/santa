@@ -14,7 +14,7 @@ santa/
 │   │   └── versions/              # миграции, начальная схема
 │   ├── src/santa/
 │   │   ├── main.py                # create_app: lifespan, модули, роуты, CORS, health, /ready, монтирование /mcp
-│   │   ├── settings.py            # Settings из env (SANTA_*)
+│   │   ├── settings.py            # Settings из env (SANTA_*, CMS_*)
 │   │   ├── models.py              # общие ORM-модели всех модулей
 │   │   ├── mcp_server.py          # сборка FastMCP и инструмента capabilities
 │   │   ├── seed.py                # идемпотентный сид-демо
@@ -43,8 +43,9 @@ santa/
 │   │   ├── api/
 │   │   │   └── deps.py            # сессия, текущий пользователь, админ, CSRF, rate limit
 │   │   └── modules/               # каждый модуль: module.py + service/router/tools/schemas
-│   │       ├── accounts/          # OTP-регистрация и вход, ContactSender, сессии, /me
-│   │       ├── payments/          # провайдер, платёж pending, подписанный POST /payments/webhook и dev-мок
+│   │       ├── cms/               # CmsClient/HttpCmsClient/NullCmsClient, CmsTokenCipher, маппинг ошибок
+│   │       ├── accounts/          # регистрация и вход через CMS, локальный профиль, сессии, /me
+│   │       ├── payments/          # планы-номиналы CMS, подписка, статус опросом, фоновая сверка и отмена
 │   │       ├── donations/         # донаты, жеребьёвка, история, полученные подарки
 │   │       ├── atmosphere/        # очки, уровни, тикеты, шанс, /stats
 │   │       ├── feed/              # лента, GET /gifts/{id}
@@ -54,9 +55,10 @@ santa/
 │   │       ├── audit/             # журнал и GET /admin/audit
 │   │       └── realtime/          # WS /ws и рассылка событий
 │   └── tests/                     # pytest на реальном PostgreSQL (santa_test)
-│       ├── conftest.py            # alembic upgrade head на тест, приложение с lifespan, клиент
-│       ├── support.py             # регистрация с кодом, вход, донат, вебхук, конфиг, админ
-│       └── test_*.py              # сценарии spec.md, MCP, WS, OTP, вебхук, безопасность, миграции, сид
+│       ├── conftest.py            # alembic upgrade head на тест, приложение с lifespan, клиент, FakeCmsClient
+│       ├── fakes.py               # FakeCmsClient для тестов без сети
+│       ├── support.py             # регистрация/вход через CMS, донат, статус, конфиг, админ
+│       └── test_*.py              # сценарии spec.md, MCP, WS, CMS, безопасность, миграции, сид
 ├── docs/TZ.md                     # техническое задание (пишет docs-воркер)
 ├── deploy/Caddyfile               # TLS-прокси prod-стека
 ├── frontend/                      # Next.js (пишет frontend-воркер)
@@ -89,9 +91,9 @@ frontend/
 ├── public/bg/                     # AVIF/WebP сцены главной (десктоп и мобильный кроп), og.jpg
 ├── tests/                         # Playwright-спеки, фикстуры API, support/api.ts
 └── src/
-    ├── app/                       # layout, провайдеры, страницы /, /enter (код), /me, /feed, /leaders, /admin, API-прокси с X-Forwarded-For
+    ├── app/                       # layout, провайдеры, страницы /, /enter (email+пароль), /me (возврат оплаты), /feed, /leaders, /admin, API-прокси с X-Forwarded-For
     ├── widgets/                   # home-landing, app-shell, atmosphere-banner, profile-cabinet, feed-view, leaders-view
-    ├── features/                  # auth (вход по коду, guards), donate (диалог и ожидание вебхука), admin (панели)
+    ├── features/                  # auth (email+пароль, guards), donate (номиналы, редирект, статус), admin (панели)
     ├── entities/                  # user, stats, leaderboard, feed, donation: типы, API, хуки, карточки
     └── shared/                    # api (клиент, query-ключи, серверный fetch), ws (live-provider), ui, lib
 ```

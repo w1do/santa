@@ -8,6 +8,7 @@ export const queryKeys = {
   feedPrefix: ["feed"] as const,
   myDonations: ["me", "donations"] as const,
   myGifts: ["me", "gifts"] as const,
+  paymentStatus: (publicId: string) => ["payment", publicId, "status"] as const,
   adminUsers: (search: string) => ["admin", "users", search] as const,
   adminDonations: ["admin", "donations"] as const,
   adminConfig: ["admin", "config"] as const,

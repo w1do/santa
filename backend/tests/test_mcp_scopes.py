@@ -6,7 +6,7 @@ from typing import Any
 import httpx
 import pytest
 import uvicorn
-from conftest import build_settings, reset_schema
+from conftest import build_settings, create_test_app, reset_schema
 from fastapi import FastAPI
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -15,7 +15,6 @@ from pydantic import SecretStr
 from sqlalchemy import func, select
 
 from santa.core.scopes import normalize_scopes, parse_token_entries
-from santa.main import create_app
 from santa.models import AuditLog, Draw
 from santa.settings import Settings
 
@@ -95,7 +94,7 @@ async def test_mcp_scopes_hide_and_forbid_tools() -> None:
     settings.mcp_token = None
     settings.mcp_tokens = [f"{READ_TOKEN}:content.read", f"{ADMIN_TOKEN}:admin"]
     await reset_schema(settings)
-    application = create_app(settings)
+    application = create_test_app(settings)
     async with application.router.lifespan_context(application):
         server, task, port = await start_server(application)
         try:
@@ -141,7 +140,7 @@ async def test_mcp_token_rotation_accepts_previous_token() -> None:
     settings.mcp_token = SecretStr(NEW_TOKEN)
     settings.mcp_token_previous = SecretStr(OLD_TOKEN)
     await reset_schema(settings)
-    application = create_app(settings)
+    application = create_test_app(settings)
     async with application.router.lifespan_context(application):
         server, task, port = await start_server(application)
         try:
@@ -167,7 +166,7 @@ async def test_mcp_rate_limit_per_token() -> None:
     settings = build_settings()
     settings.rate_limit_mcp_per_minute = 1
     await reset_schema(settings)
-    application = create_app(settings)
+    application = create_test_app(settings)
     async with application.router.lifespan_context(application):
         server, task, port = await start_server(application)
         try:

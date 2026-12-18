@@ -41,7 +41,8 @@ def build_mcp_server(ctx: AppContext, specs: list[ModuleSpec]) -> FastMCP:
             "tools": [name for name in ctx.tool_names if scope_allows(name, scopes)],
             "modules": list(settings.enabled_modules),
             "services": {
-                "payments": settings.payment_provider,
+                "payments": "cms",
+                "cms": "configured" if settings.cms_api else "not_configured",
                 "database": "postgresql",
                 "background": {
                     "enabled": settings.background_enabled,
@@ -51,7 +52,6 @@ def build_mcp_server(ctx: AppContext, specs: list[ModuleSpec]) -> FastMCP:
                     "auth_per_minute": settings.rate_limit_auth_per_minute,
                     "donations_per_hour": settings.rate_limit_donations_per_hour,
                     "public_per_minute": settings.rate_limit_public_per_minute,
-                    "webhook_per_minute": settings.rate_limit_webhook_per_minute,
                     "mcp_per_minute": settings.rate_limit_mcp_per_minute,
                 },
             },

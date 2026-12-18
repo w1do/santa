@@ -65,4 +65,19 @@ test.describe("Личный кабинет", () => {
     await expect(donations.getByText("Не удалось загрузить донаты")).toBeVisible();
     await expect(donations.getByRole("button", { name: "Повторить" })).toBeVisible();
   });
+
+  test("возврат с оплатой /me?payment показывает статус платежа", async ({ page }) => {
+    const api = await mockApi(page, { me: "user" });
+    const paymentId = api.addPendingPayment(50000);
+
+    await page.goto(`/me?payment=${paymentId}`);
+
+    await expect(page.getByRole("heading", { level: 2, name: "Подтверждение оплаты" })).toBeVisible();
+    await expect(page.getByText("Ожидаем подтверждение оплаты…")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Привет, SnowFox" })).toBeVisible();
+
+    api.confirmPayment(paymentId);
+
+    await expect(page.getByText("Оплата прошла успешно")).toBeVisible({ timeout: 15_000 });
+  });
 });

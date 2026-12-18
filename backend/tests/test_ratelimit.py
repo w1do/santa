@@ -2,13 +2,13 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import build_settings, reset_schema
+from conftest import PASSWORD, build_settings, create_test_app, reset_schema
+from fakes import FakeCmsClient
 from pydantic import ValidationError
 from starlette.requests import Request
 
 from santa.api.deps import client_key
 from santa.core.ratelimit import MemoryRateLimiter, RedisRateLimiter, create_rate_limiter
-from santa.main import create_app
 from santa.settings import Settings
 
 
@@ -67,8 +67,11 @@ def prod_settings(**overrides: Any) -> Settings:
         "mcp_allowed_hosts": ["santa.example"],
         "mcp_scopes": ["content.read", "content.write", "payments.write", "admin", "auth"],
         "redis_url": "redis://redis:6379/0",
-        "payment_webhook_secret": "x" * 32,
-        "contact_sender_url": "https://sender.example/send",
+        "cms_api": "https://cms.example",
+        "cms_id": "santa",
+        "cms_api_key": "cms-secret-key",
+        "cms_token_key": "x" * 32,
+        "payment_return_url": "https://santa.example/return",
         "docs_enabled": False,
     }
     values.update(overrides)
@@ -151,11 +154,10 @@ def test_prod_settings_have_env_dependent_defaults() -> None:
     assert dev.cookie_secure is False
     assert dev.hsts is False
     assert dev.docs_enabled is False
-    assert dev.payment_provider == "mock"
+    assert dev.payment_return_url == "http://localhost:3300/donate/return"
     prod = prod_settings()
     assert prod.cookie_secure is True
     assert prod.hsts is True
-    assert prod.payment_provider == "http"
 
 
 @pytest.mark.parametrize(
@@ -168,10 +170,11 @@ def test_prod_settings_have_env_dependent_defaults() -> None:
         {"mcp_allowed_hosts": []},
         {"mcp_scopes": []},
         {"redis_url": None},
-        {"contact_sender_url": None},
-        {"payment_provider": "mock"},
-        {"payment_webhook_secret": "short"},
-        {"payment_webhook_secret": None},
+        {"cms_api": None},
+        {"cms_id": None},
+        {"cms_api_key": None},
+        {"cms_token_key": None},
+        {"payment_return_url": None},
         {"database_url": "postgresql+asyncpg://santa:santa@postgres:5432/santa"},
         {"database_url": "postgresql+asyncpg://santa@postgres:5432/santa"},
         {"docs_enabled": True},
@@ -191,18 +194,18 @@ def test_settings_reject_invalid_trusted_proxies() -> None:
 async def test_rate_limited_response_has_retry_after(settings: Settings) -> None:
     settings.rate_limit_auth_per_minute = 1
     await reset_schema(settings)
-    application = create_app(settings)
+    application = create_test_app(settings, FakeCmsClient())
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             first = await client.post(
                 "/api/v1/auth/register",
-                json={"nickname": "Limited", "email": "limited@example.com"},
+                json={"nickname": "Limited", "email": "limited@example.com", "password": PASSWORD},
             )
-            assert first.status_code == 202
+            assert first.status_code == 200
             second = await client.post(
                 "/api/v1/auth/register",
-                json={"nickname": "LimitedTwo", "email": "limited2@example.com"},
+                json={"nickname": "LimitedTwo", "email": "limited2@example.com", "password": PASSWORD},
             )
             assert second.status_code == 429
             assert second.json()["error"]["code"] == "rate_limited"
@@ -214,7 +217,7 @@ async def test_docs_closed_by_default_and_in_prod() -> None:
     settings = build_settings()
     settings.docs_enabled = False
     await reset_schema(settings)
-    application = create_app(settings)
+    application = create_test_app(settings, FakeCmsClient())
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -230,7 +233,7 @@ async def test_docs_open_in_dev_when_enabled() -> None:
     settings = build_settings()
     settings.docs_enabled = True
     await reset_schema(settings)
-    application = create_app(settings)
+    application = create_test_app(settings, FakeCmsClient())
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

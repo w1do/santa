@@ -28,14 +28,14 @@
 
 ### 3.1 Аутентификация и аккаунт
 
-- **FR-01** Регистрация по email/телефону с подтверждением одноразовым кодом (FR-110–FR-115).
-- **FR-02** Один аккаунт на человека (проверка дублей по телефону, email, устройству, IP).
+- **FR-01** Регистрация и вход по email и паролю через headless CMS (FR-110–FR-115).
+- **FR-02** Один аккаунт на человека в CMS (уникальный email); локальный ник уникален без учёта регистра.
 - **FR-03** Профиль: ник, аватар, публичный ID (`Santa #482`).
 - **FR-04** Пользователь может быть и дарителем, и получателем.
 
 ### 3.2 Донаты и жеребьёвка
 
-- **FR-10** Пользователь вносит сумму `amount > 0` через платёжный провайдер.
+- **FR-10** Пользователь выбирает донат-номинал и оплачивает подписку через платёжный контур CMS.
 - **FR-11** Донат `> 1 ₽` начисляет очки атмосферы по формуле `1 + log2(amount)`.
 - **FR-12** Донат `<= 1 ₽` не даёт очков атмосферы, но создаёт подарок.
 - **FR-13** После успешной оплаты система случайно назначает получателя из пула (исключая самого дарителя).
@@ -143,12 +143,12 @@
 
 ### 3.12 Аутентификация MVP
 
-- **FR-110** Регистрация и вход идут по одноразовому коду из 6 цифр на email или телефон; код хранится только как хэш, срок — `SANTA_OTP_TTL_SECONDS` (600), попыток — `SANTA_OTP_MAX_ATTEMPTS` (5), пауза повторной отправки — `SANTA_OTP_RESEND_SECONDS` (60). Повторная отправка инвалидирует прежний активный код.
-- **FR-111** `POST /api/v1/auth/register` проверяет ник и контакт и отвечает 202 `{"status":"code_sent"}`; существование контакта не раскрывается. `POST /api/v1/auth/login` отвечает тем же 202 и телом для существующего и неизвестного контакта.
-- **FR-112** Пользователь создаётся в `POST /api/v1/auth/verify` только после верного кода с `contact_verified_at`; уникальность контакта и ника перепроверяется в транзакции.
-- **FR-113** При регистрации создаётся публичный ID вида `Santa #482`; сессия выдаётся только HttpOnly-cookie `santa_session` и CSRF-cookie, `session_token` в телах ответов отсутствует.
-- **FR-114** Анонимный доступ к личному кабинету возвращает 401, мутации с cookie требуют `X-CSRF-Token`; запрос чужой истории — 403.
-- **FR-115** В `dev` код пишется в лог `LogContactSender` и доступен через `GET /api/v1/auth/dev/code`; в `prod` этот маршрут отвечает 404, отправитель задаётся `SANTA_CONTACT_SENDER_URL`. MCP `auth_register`/`auth_login` создают челлендж, `auth_verify` выдаёт токен по коду; действуют scopes `content.read`, `content.write`, `payments.write`, `admin`, `auth` и ротация `SANTA_MCP_TOKEN`/`SANTA_MCP_TOKEN_PREVIOUS`.
+- **FR-110** Регистрация и вход выполняются через visitor auth headless CMS по email и паролю: `POST /api/v1/auth/register {nickname, email, password}` и `POST /api/v1/auth/login {email, password}` вызывают CMS server-to-server с `X-Api-Key`; пароль хранится только в CMS. Регистрация и вход отвечают 200 `{user}` с cookie; уникальность локального ника проверяется при создании профиля после ответа CMS (409 `nickname_taken`), вход не раскрывает, существует ли email.
+- **FR-111** Santa хранит локальный профиль: `users.cms_user_id` (`String(64)`, уникальный, nullable), `nickname`, `email`-зеркало из CMS, `public_id` вида `Santa #N`, `avatar_seed`, `is_admin`, очки и уровни; телефон, `contact_verified_at` и локальные одноразовые коды удалены. Старые профили без `cms_user_id` сохраняются для истории и при входе через CMS с тем же email могут связаться.
+- **FR-112** Сессия Santa выдаётся HttpOnly-cookie `santa_session` и CSRF-cookie `santa_csrf`; в БД только SHA-256 токена. Visitor-токен CMS хранится на сервере в `auth_sessions.cms_token_encrypted` в зашифрованном виде (Fernet, `SANTA_CMS_TOKEN_KEY`) и браузеру не передаётся; `session_token` в телах REST-ответов отсутствует.
+- **FR-113** `GET /api/v1/me` возвращает локальный профиль после проверки сессии через CMS; анонимный доступ к личному кабинету даёт 401, мутации с cookie требуют `X-CSRF-Token`, запрос чужой истории — 403. `POST /api/v1/auth/logout` требует сессию, удаляет её, очищает cookie и best-effort вызывает CMS logout (204); повтор с удалённым токеном — 401.
+- **FR-114** Refresh-токена CMS нет: каждый авторизованный запрос проверяет сессию через `GET /api/v1/auth/me`; при 401 от CMS сессия Santa с этим токеном удаляется, ответ — 401 `unauthorized`; при `blocked` — 403 `user_blocked`; при ошибке CMS — 503/502 по маппингу. Роль `is_admin` выдаётся только по email из `SANTA_ADMIN_CONTACTS` при старте, регистрации и входе; записи без `@` и телефоны игнорируются.
+- **FR-115** Одноразовые коды, `auth_challenges`, `POST /auth/verify`, `GET /auth/dev/code` и отправители кодов удалены; в старых настройках соответствующие переменные больше не действуют. MCP `auth_register`/`auth_login`/`auth_logout` работают через CMS, `auth_verify` удалён; действуют scopes `content.read`, `content.write`, `payments.write`, `admin`, `auth` и ротация `SANTA_MCP_TOKEN`/`SANTA_MCP_TOKEN_PREVIOUS`.
 
 ### 3.13 Админка
 
@@ -173,11 +173,11 @@
 
 ### 3.15 Платежи
 
-- **FR-140** Оплата идёт через интерфейс `PaymentProvider`; в `SANTA_ENV=dev` доступен `MockPaymentProvider`, значение `SANTA_PAYMENT_PROVIDER=mock` в `prod` запрещено валидацией `Settings`.
+- **FR-140** Планы-номиналы (100/500/1000 ₽ и т.д., любые уникальные коды) заводятся оператором в CMS через admin API/MCP; цены требуют отдельного подтверждения человека. Santa читает активные планы `GET /api/v1/pay/plans` и выбирает неархивный план с `price_minor == amount_minor` и валютой RUB (первый по коду; при отсутствии — 422 `payment_plan_not_found`); своего платёжного провайдера и мок-провайдера в Santa нет.
 - **FR-141** Деньги хранятся и считаются в целых копейках; в API и интерфейсе суммы показываются в рублях с двумя знаками.
-- **FR-142** `POST /api/v1/donations` создаёт платёж `pending` без исхода; поле `outcome` отклоняется. Донат, подарок, очки атмосферы и аудит `donation_confirmed` создаются только в обработчике верифицированного вебхука `paid`.
-- **FR-143** Идемпотентность: `payments.provider_event_id` уникален, `donations.payment_id` — уникальный FK на `payments.id`; повтор события или платежа в финальном статусе возвращает 200 без новых эффектов, гонка двух вебхуков разрешается `SELECT ... FOR UPDATE`.
-- **FR-144** `POST /api/v1/payments/webhook` принимает сырое тело и подпись `X-Santa-Signature` (`HMAC-SHA256` от `SANTA_PAYMENT_WEBHOOK_SECRET`, сравнение `compare_digest`); неверная подпись — 401 `invalid_signature` и аудит `payment_webhook_rejected`. `failed` не создаёт донат и очки. В `dev` есть `POST /api/v1/payments/dev/mock-webhook/{payment_id}?status=succeeded` без подписи, проводящий подписанное событие через общий обработчик; в `prod` он отвечает 404.
+- **FR-142** `POST /api/v1/donations` принимает `{amount_minor, message, return_url?}` и необязательный `Idempotency-Key` (без него генерируется UUID), создаёт локальный платёж `pending` и вызывает CMS `POST /api/v1/pay/subscriptions {plan_code, return_url}` с ключом `donation-<payment_id>`; `return_url` берётся из тела или `SANTA_PAYMENT_RETURN_URL` (иначе 503 `payment_return_url_unavailable`), ответ — 201 `{payment_id, status, amount_minor, redirect_url}`. Несовпадение суммы с CMS даёт `failed` и 422 `payment_amount_mismatch`. Донат, подарок, очки, тикеты и аудит `donation_confirmed` до подтверждённого статуса CMS `succeeded`/`active` не создаются.
+- **FR-143** Идемпотентность: `payments.idempotency_key` уникален в паре с `user_id`, `payments.cms_payment_id` уникален, `donations.payment_id` — уникальный FK на `payments.id`; повтор запроса по ключу возвращает существующий платёж (тело не сравнивается), повтор опроса и фоновой сверки не создаёт второй платёж, донат, подарок или начисление, переход `pending → paid` идёт под `SELECT ... FOR UPDATE`.
+- **FR-144** Статус оплаты подтверждается опросом CMS: `GET /api/v1/payments/{public_id}/status` при возврате пользователя и фоновая сверка в `run_background` (до 100 платежей `pending`/`cms_cancel_pending` за цикл, токеном владельца из активной сессии; 401-сессии удаляются). CMS `succeeded` или `active` с `grants_access=true` дают локальный `paid`; CMS `failed/canceled/refunded` и подписка `canceled/expired` — `failed`. Неподтверждённый платёж живёт `SANTA_PAYMENT_TTL_SECONDS` от `created_at` (по умолчанию 24 ч) и затем становится `expired` без эффектов; `failed`/`expired` донат и очки не создают. После `paid` рекуррентная подписка (`day|month|year`) отменяется через `POST /api/v1/pay/subscriptions/{subscription}/cancel` с ключом `cancel-<payment_id>`; при ошибке флаг `cms_cancel_pending` остаётся и отмена повторяется фоном; повторные списания не создают новых эффектов. Собственный обработчик уведомлений провайдера, подпись запросов и dev-моки удалены, их маршруты отвечают 404.
 
 ---
 
@@ -188,7 +188,7 @@
 - **NFR-03** Идемпотентность платежей (idempotency key на донат).
 - **NFR-04** Аудит-лог всех финансовых операций.
 - **NFR-05** Rate-limit: не более 10 донатов/час с аккаунта, капча после 5-го за день.
-- **NFR-06** Антифрод: проверка дублей по IP/устройству/телефону.
+- **NFR-06** Антифрод: проверка дублей по IP/устройству и уникальность email в CMS.
 - **NFR-07** Доступность 99.5% в период с 20.12.2026 по 12.01.2027.
 - **NFR-08** Резервное копирование БД ежедневно.
 - **NFR-09** Публичный баланс пула (прозрачность).
@@ -197,7 +197,7 @@
 ### 4.1 Нефункциональные требования MVP
 
 - **NFR-11** Время: хранение и расчёты в UTC, отображение в локальном часовом поясе пользователя.
-- **NFR-12** Безопасность: параметризованные SQL-запросы через ORM, CSRF для cookie-запросов, HMAC-подпись вебхука, OTP-подтверждение контакта, rate limit (Redis со скользящим окном; in-memory только в dev) на вход, донаты, публичные ручки, вебхук и MCP, лимит размера тела, CSP/HSTS, доверенные прокси для `X-Forwarded-For`, аудит операций и действий администраторов (NFR-04), CORS только для разрешённых origin; секреты только в окружении.
+- **NFR-12** Безопасность: параметризованные SQL-запросы через ORM, CSRF для cookie-запросов, вход через CMS по email и паролю, visitor-токен CMS только на сервере в зашифрованном виде, rate limit (Redis со скользящим окном; in-memory только в dev) на вход, донаты, публичные ручки и MCP, лимит размера тела, CSP/HSTS, доверенные прокси для `X-Forwarded-For`, аудит операций и действий администраторов (NFR-04), CORS только для разрешённых origin, вызовы CMS только server-to-server; секреты только в окружении.
 - **NFR-13** Производительность фронтенда (mobile): Lighthouse performance ≥ 90, accessibility ≥ 95, SEO ≥ 95, LCP ≤ 2,5 с, CLS ≤ 0,1.
 - **NFR-14** Доступность: клавиатурная навигация, видимый фокус, достаточный контраст, alt у аватаров и карточек, ARIA для баннеров, таймеров и шкалы атмосферы.
 - **NFR-15** Логирование: структурированные логи backend, ошибки с идентификатором запроса, без секретов; действия администраторов и финансовые операции пишутся в `audit_log`.
@@ -208,8 +208,8 @@
 
 ### 4.2 Известные риски и ограничения MVP
 
-- Контакт подтверждается одноразовым кодом; антидубли по устройству/IP (FR-02) не входят в MVP, а в dev код доступен через `GET /api/v1/auth/dev/code`.
-- Мок-платежи разрешены только в dev; реальный платёжный провайдер и рефанды подключаются отдельной задачей (FR-140, FR-144).
+- Вход и регистрация выполняются через CMS по email и паролю; антидубли по устройству/IP (FR-02) не входят в MVP, локальные коды подтверждения не используются.
+- Платежи идут через планы-номиналы CMS; возвраты, частичные возвраты и собственный платёжный провайдер остаются вне объёма (FR-140, FR-144).
 - Выплаты призов моковые: записи в БД без реальных переводов (FR-133).
 - Принудительная фиксация и розыгрыш в демо могут расходиться с реальными датами; действия админа логируются (FR-124).
 - Одна реплика backend и WS-хаб в памяти: при нескольких репликах без общего брокера рассылка не работает (NFR-18).
@@ -223,16 +223,15 @@
 |---|---|---|
 | id | BIGINT | PK |
 | public_id | VARCHAR(32) | UNIQUE, `Santa #482` |
-| nickname | VARCHAR(50) | UNIQUE по lower |
-| email | VARCHAR(255) | UNIQUE по lower, nullable |
-| phone | VARCHAR(20) | UNIQUE по lower, nullable |
+| nickname | VARCHAR(50) | UNIQUE по lower, локальный ник |
+| email | VARCHAR(255) | UNIQUE по lower, nullable; зеркало из CMS |
+| cms_user_id | VARCHAR(64) | UNIQUE, nullable для исторических профилей; id посетителя CMS |
 | avatar_seed | VARCHAR(16) | |
-| is_admin | BOOLEAN | default false; только подтверждённый контакт из `SANTA_ADMIN_CONTACTS` |
+| is_admin | BOOLEAN | default false; только email из `SANTA_ADMIN_CONTACTS` |
 | is_blocked | BOOLEAN | default false |
 | block_reason | VARCHAR(255) | |
 | personal_points | FLOAT | default 0 |
 | personal_level | INT | default 1 |
-| contact_verified_at | TIMESTAMPTZ | NULL до подтверждения кода |
 | created_at | TIMESTAMPTZ | |
 
 ### auth_sessions
@@ -240,31 +239,27 @@
 |---|---|---|
 | id | BIGINT | PK |
 | user_id | BIGINT | FK → users ON DELETE CASCADE |
-| token_hash | VARCHAR(64) | UNIQUE, SHA-256 токена |
+| token_hash | VARCHAR(64) | UNIQUE, SHA-256 токена Santa |
 | csrf_token | VARCHAR(64) | double-submit |
+| cms_token_encrypted | TEXT | visitor-токен CMS, шифротекст Fernet (`SANTA_CMS_TOKEN_KEY`) |
 | created_at | TIMESTAMPTZ | |
 | expires_at | TIMESTAMPTZ | |
-
-### auth_challenges
-| Поле | Тип | Примечание |
-|---|---|---|
-| id | BIGINT | PK |
-| contact | VARCHAR(255) | email или телефон |
-| code_hash | VARCHAR(128) | хэш OTP, сам код не хранится |
-| expires_at | TIMESTAMPTZ | |
-| attempts | INT | число проверок |
-| consumed_at | TIMESTAMPTZ | использован |
-| created_at | TIMESTAMPTZ | |
 
 ### payments
 | Поле | Тип | Примечание |
 |---|---|---|
-| id | UUID | PK |
+| id | UUID | PK, публичный идентификатор платежа |
 | user_id | BIGINT | FK → users |
 | amount_minor | BIGINT | целые копейки |
 | message | TEXT | |
-| status | VARCHAR(16) | CHECK pending / paid / failed |
-| provider_event_id | VARCHAR(128) | UNIQUE |
+| plan_code | VARCHAR(64) | код плана-номинала CMS |
+| idempotency_key | VARCHAR(128) | nullable (генерируется UUID), UNIQUE в паре с user_id |
+| cms_payment_id | VARCHAR(128) | UNIQUE, nullable до создания в CMS |
+| cms_subscription_id | VARCHAR(64) | nullable, id подписки CMS |
+| redirect_url | VARCHAR(2048) | nullable, ссылка на оплату CMS |
+| status | VARCHAR(16) | CHECK pending / paid / failed / expired |
+| cms_cancel_pending | BOOLEAN | default false; отмена подписки ещё не подтверждена |
+| cms_canceled_at | TIMESTAMPTZ | nullable, время успешной отмены |
 | created_at | TIMESTAMPTZ | |
 | confirmed_at | TIMESTAMPTZ | |
 
@@ -334,18 +329,17 @@
 Все REST-пути начинаются с `/api/v1`.
 
 ### Auth
-- `POST /auth/register` — `{nickname, email|phone}` → 202 `{status:"code_sent"}`
-- `POST /auth/login` — `{email|phone}` → 202 `{status:"code_sent"}` (одинаково для существующего и неизвестного контакта)
-- `POST /auth/verify` — `{contact, code}` → 200 `{user}` + cookie `santa_session`/`santa_csrf`
-- `POST /auth/logout`
-- `GET /auth/dev/code?contact=` — только при `SANTA_ENV=dev`
+- `POST /auth/register` — `{nickname, email, password}` → 200 `{user}` + cookie `santa_session`/`santa_csrf`; регистрация в CMS, локальный профиль с `cms_user_id`
+- `POST /auth/login` — `{email, password}` → 200 `{user}` + cookie `santa_session`/`santa_csrf`; ошибки входа — 401 `invalid_credentials`
+- `POST /auth/logout` — 204, удаляет сессию Santa и вызывает CMS logout
+- `GET /me` — локальный профиль; токен CMS не отдаётся
 
 ### Donations и платежи
-- `POST /donations` — `{amount_minor, message?}` → 201 `{payment_id, status:"pending", amount_minor}`
-- `POST /payments/webhook` — сырое тело `{event_id?, payment_id, status:"succeeded"|"failed"}` и подпись `X-Santa-Signature`
-- `POST /payments/dev/mock-webhook/{payment_id}?status=succeeded` — только при `SANTA_ENV=dev`
+- `POST /donations` — `{amount_minor, message?, return_url?}`, необязательный `Idempotency-Key` → 201 `{payment_id, status:"pending", amount_minor, redirect_url}`; платёж создаётся подпиской CMS, эффектов до подтверждения статуса нет
+- `GET /payments/{public_id}/status` — `{payment_id, status, amount_minor, redirect_url, confirmed_at, donation, gift, atmosphere}`; статусы `pending|paid|failed|expired`, при `pending` обновляет статус через CMS
 - `GET /me/donations`
 - `GET /me/gifts/received`
+- Собственный маршрут уведомлений провайдера и dev-моки удалены и отвечают 404
 
 ### MCP
 - `POST /mcp` — Streamable HTTP, `Authorization: Bearer <token>` или `X-API-Key`, scopes из `SANTA_MCP_SCOPES`
@@ -503,7 +497,7 @@ santa_index = total_amount * unique_recipients
 - **EC-02** Единственный участник в пуле — жеребьёвка невозможна, донат ждёт или возвращается.
 - **EC-03** Получатель заблокирован — пережеребьёвка.
 - **EC-04** Платёж `pending` > 24 ч — автоотмена.
-- **EC-05** Двойной вебхук от платёжки — идемпотентность по `payment_id`.
+- **EC-05** Повторный опрос статуса или фоновая сверка по одному платежу — идемпотентность по `cms_payment_id`, второй донат и подарок не создаются.
 - **EC-06** Атмосфера достигла макс. уровня — очки копятся, бонус фиксирован на +100%.
 - **EC-07** Участников < 10 — призы распределяются по факту (места 1..N).
 - **EC-08** Отмена доната после назначения получателя — запрещена (эскроу).
@@ -540,9 +534,9 @@ santa_index = total_amount * unique_recipients
 - [ ] Победители отображаются в публичном отчёте.
 
 ### Антифрод
-- [ ] Дубликат аккаунта по телефону/устройству блокируется.
+- [ ] Дубликат аккаунта по устройству/IP блокируется, email уникален в CMS.
 - [ ] 11-й донат за час отклоняется с 429.
-- [ ] Повторный вебхук с тем же `payment_id` не создаёт второй подарок.
+- [ ] Повторный опрос или фоновая сверка по одному платежу не создаёт второй подарок.
 
 ---
 
@@ -576,7 +570,7 @@ santa_index = total_amount * unique_recipients
 ### Состав MVP (задача #83)
 
 - Перенесено из v1.1 в MVP: личные уровни (FR-40), множитель `personal_mult`, тикеты и шансы (FR-31, FR-32), бейджи личных уровней (FR-41). Также в MVP входят глобальная атмосфера с баннерами, лидерборд и лента по WebSocket, личный кабинет, полноценная админка с настраиваемыми датами и призовым фондом, моковые выплаты призов.
-- Остаётся в v1.1 и далее: случайные призы раздела 3.9 (FR-80–FR-82, commit-reveal) — в спеку MVP не входят; реальные платежи и выплаты, верификация email/телефона и антидубли по устройству/IP (FR-02), челленджи (FR-72).
+- Остаётся в v1.1 и далее: случайные призы раздела 3.9 (FR-80–FR-82, commit-reveal) — в спеку MVP не входят; реальные выплаты призов, антидубли по устройству/IP (FR-02), челленджи (FR-72).
 
 ---
 
@@ -591,6 +585,8 @@ santa_index = total_amount * unique_recipients
 - **`santa_index`** — `total_amount × unique_recipients`, определяет главный приз (FR-52).
 - **reveal_at** — момент раскрытия имён (11.01.2027 23:59 UTC); до него связь «даритель — получатель» скрыта.
 - **Жеребьёвка** — случайное назначение получателя из активного пула, кроме самого дарителя (FR-13).
-- **`PaymentProvider` / `MockPaymentProvider`** — интерфейс платежей и его моковая реализация для MVP.
+- **`CmsClient`** — серверный адаптер к headless CMS: visitor auth, планы-номиналы, подписки и статус оплаты.
+- **`cms_payment_id`** — идентификатор платежа в CMS; локальный `payment_id` — UUID платежа Santa.
+- **`cms_user_id`** — идентификатор посетителя CMS, с которым связан локальный профиль.
 - **MCP-сервер** — интерфейс управления проектом для агентов (пользователи, конфиг, розыгрыш, выплаты, аудит).
 - **Сид-демо** — набор демо-данных и сценарий прогона для проверки MVP.

@@ -1,22 +1,26 @@
-from mcp.server.fastmcp import FastMCP
+import structlog
 
 from santa.core.app import AppContext
 from santa.core.contracts import PaymentsContract
 from santa.core.module import ModuleSpec
 from santa.modules.payments.router import build_router
 from santa.modules.payments.service import PaymentService
-from santa.modules.payments.tools import register_tools
+
+logger = structlog.get_logger("santa.payments")
 
 
 def build(ctx: AppContext) -> ModuleSpec:
     service = PaymentService(ctx)
     ctx.services.provide(PaymentsContract, service)
 
-    def bind_tools(mcp: FastMCP, context: AppContext) -> None:
-        register_tools(mcp, context)
+    async def reconcile_payments(context: AppContext) -> None:
+        async with context.session_factory() as session:
+            processed = await service.reconcile_pending(session)
+        if processed:
+            logger.info("Сверены платежи CMS", count=processed)
 
     return ModuleSpec(
         name="payments",
         router=build_router(ctx),
-        register_tools=bind_tools,
+        task=reconcile_payments,
     )

@@ -79,12 +79,12 @@ async def test_assign_pending_query_count_is_constant(app: FastAPI) -> None:
                 public_id=f"Santa #pending{index}",
                 nickname=f"Pending{index}",
                 email=f"pending{index}@example.com",
+                cms_user_id=f"pending-{index}",
                 avatar_seed="seed",
                 is_admin=False,
                 is_blocked=False,
                 personal_points=0.0,
                 personal_level=1,
-                contact_verified_at=None,
             )
             session.add(user)
             users.append(user)

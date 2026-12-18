@@ -36,7 +36,7 @@ env:
 		fi; \
 	}; \
 	ensure_secret SANTA_MCP_TOKEN 32; \
-	ensure_secret SANTA_PAYMENT_WEBHOOK_SECRET 32; \
+	ensure_secret SANTA_CMS_TOKEN_KEY 32; \
 	password="$$(grep -E '^POSTGRES_PASSWORD=' .env | tail -n1 | cut -d= -f2-)"; \
 	if [ -z "$$password" ]; then \
 		password="$$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"; \

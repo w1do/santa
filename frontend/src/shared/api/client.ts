@@ -34,11 +34,22 @@ const errorMessages: Record<string, string> = {
   user_blocked: "Аккаунт заблокирован — обратитесь к администратору",
   not_found: "Запись не найдена",
   contact_taken: "Этот контакт уже участвует в игре — войдите в аккаунт",
+  email_taken: "Этот email уже участвует в игре — войдите в аккаунт",
   nickname_taken: "Этот ник уже занят, выберите другой",
+  invalid_credentials: "Неверный email или пароль",
+  weak_password: "Пароль — минимум 8 символов",
+  too_many_attempts: "Слишком много попыток — попробуйте позже",
+  cms_unavailable: "Сервис временно недоступен — попробуйте позже",
+  session_expired: "Сессия истекла — войдите заново",
   already_drawn: "Розыгрыш уже проведён",
   donations_closed: "Приём донатов сейчас закрыт — попробуйте позже",
+  plan_not_found: "Для этой суммы нет тарифа — выберите 100, 500 или 1000 ₽",
+  payment_plan_not_found: "Для этой суммы нет тарифа — выберите 100, 500 или 1000 ₽",
+  idempotency_conflict: "Этот платёж уже создан с другими данными — измените форму и попробуйте снова",
+  idempotency_in_progress: "Платёж уже обрабатывается — подождите пару секунд",
+  payment_amount_mismatch: "Сумма платежа не совпала с суммой доната — попробуйте ещё раз",
+  payment_return_url_unavailable: "Возврат после оплаты временно недоступен — попробуйте позже",
   validation_failed: "Проверьте заполненные поля",
-  invalid_code: "Неверный или истёкший код",
   payment_failed: "Платёж отклонён",
   rate_limited: "Слишком много запросов — попробуйте через минуту",
   network_error: "Не удалось связаться с сервером. Проверьте подключение и попробуйте ещё раз",
@@ -137,8 +148,8 @@ export function apiGet<T>(path: string) {
   return apiRequest<T>(path);
 }
 
-export function apiPost<T>(path: string, json?: unknown) {
-  return apiRequest<T>(path, { method: "POST", json });
+export function apiPost<T>(path: string, json?: unknown, options: RequestOptions = {}) {
+  return apiRequest<T>(path, { ...options, method: "POST", json });
 }
 
 export function apiPut<T>(path: string, json?: unknown) {

@@ -1,15 +1,10 @@
-from datetime import timedelta
-
 import httpx
 import pytest
-from conftest import build_settings, reset_schema
+from conftest import PASSWORD, build_settings, create_test_app, reset_schema
+from fakes import FakeCmsClient
 from pydantic import ValidationError
-from support import bearer, register, webhook_body, webhook_headers
+from support import bearer, register
 
-from santa.core.security import hash_token
-from santa.core.time import utcnow
-from santa.main import create_app
-from santa.models import AuthSession, User
 from santa.settings import Settings
 
 
@@ -52,7 +47,7 @@ async def test_cors_uses_configured_origins(app: object, client: httpx.AsyncClie
         headers={
             "Origin": "http://localhost:3300",
             "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "authorization,x-csrf-token",
+            "Access-Control-Request-Headers": "authorization,x-csrf-token,idempotency-key",
         },
     )
     assert preflight.status_code == 200
@@ -64,10 +59,9 @@ async def test_sql_injection_attempts_are_parameterized(client: httpx.AsyncClien
     await register(client, "SqlSafe", "sql@example.com")
     login_attempt = await client.post(
         "/api/v1/auth/login",
-        json={"email": "'OR'1'='1'--@x.com"},
+        json={"email": "'OR'1'='1'--@x.com", "password": PASSWORD},
     )
-    assert login_attempt.status_code == 202
-    assert login_attempt.json() == {"status": "code_sent"}
+    assert login_attempt.status_code == 401
     feed_attempt = await client.get("/api/v1/feed", params={"cursor": "1 OR 1=1"})
     assert feed_attempt.status_code == 422
     board_attempt = await client.get(
@@ -76,23 +70,20 @@ async def test_sql_injection_attempts_are_parameterized(client: httpx.AsyncClien
     )
     assert board_attempt.status_code == 422
     registered = await register(client, "x');DROP--", "safe@example.com")
-    me = await client.get(
-        "/api/v1/me",
-        headers=bearer(registered["session_token"]),
-    )
+    me = await client.get("/api/v1/me", headers=bearer(str(registered["session_token"])))
     assert me.status_code == 200
 
 
 def test_settings_reject_unsafe_values() -> None:
-    base = {"mcp_token": "test-token-0123456789"}
+    base = {"mcp_token": "test-token-0123456789", "env": "dev"}
     with pytest.raises(ValidationError):
         Settings(_env_file=None, **base, enabled_modules=["accounts", "unknown_module"])
     with pytest.raises(ValidationError):
         Settings(_env_file=None, **base, cors_origins=["*"])
     with pytest.raises(ValidationError):
-        Settings(_env_file=None, mcp_token="short")
+        Settings(_env_file=None, mcp_token="short", env="dev")
     with pytest.raises(ValidationError):
-        Settings(_env_file=None, **base, env="staging")
+        Settings(_env_file=None, mcp_token="test-token-0123456789", env="staging")
     assert Settings.model_fields["env"].default == "prod"
 
 
@@ -101,7 +92,7 @@ async def test_hsts_header_enabled_by_settings() -> None:
     settings = build_settings()
     settings.hsts = True
     await reset_schema(settings)
-    application = create_app(settings)
+    application = create_test_app(settings, FakeCmsClient())
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as http_client:
@@ -112,76 +103,30 @@ async def test_hsts_header_enabled_by_settings() -> None:
 
 
 @pytest.mark.asyncio
-async def test_prod_requires_payment_provider_and_webhook_secret() -> None:
-    settings = build_settings()
-    settings.env = "prod"
-    settings.payment_webhook_secret = None
-    await reset_schema(settings)
-    application = create_app(settings)
-    async with application.router.lifespan_context(application):
-        now = utcnow()
-        async with application.state.ctx.session_factory() as session:
-            user = User(
-                public_id="Santa #1",
-                nickname="ProdUser",
-                email="prod@example.com",
-                avatar_seed="seed",
-                contact_verified_at=now,
-            )
-            session.add(user)
-            await session.flush()
-            token = "prod-session-token"
-            session.add(
-                AuthSession(
-                    user_id=user.id,
-                    token_hash=hash_token(token),
-                    csrf_token="csrf",
-                    created_at=now,
-                    expires_at=now + timedelta(days=1),
-                )
-            )
-            await session.commit()
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            donation = await client.post(
-                "/api/v1/donations",
-                json={"amount_minor": 1000},
-                headers=bearer(token),
-            )
-            assert donation.status_code == 503
-            assert donation.json()["error"]["code"] == "payment_provider_unavailable"
-            body = webhook_body("00000000-0000-0000-0000-000000000000")
-            webhook = await client.post(
-                "/api/v1/payments/webhook",
-                content=body,
-                headers=webhook_headers(body),
-            )
-            assert webhook.status_code == 403
-            assert webhook.json()["error"]["code"] == "forbidden"
-
-
-@pytest.mark.asyncio
 async def test_request_body_limit_returns_413() -> None:
     settings = build_settings()
     settings.max_body_bytes = 64
     await reset_schema(settings)
-    application = create_app(settings)
+    application = create_test_app(settings, FakeCmsClient())
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as http_client:
             response = await http_client.post(
                 "/api/v1/auth/login",
-                json={"email": "large@example.com", "padding": "x" * 200},
+                json={"email": "large@example.com", "password": "x" * 200},
             )
             assert response.status_code == 413
             assert response.json()["error"]["code"] == "payload_too_large"
             assert response.json()["error"]["details"]["max_bytes"] == 64
-            small = await http_client.post("/api/v1/auth/login", json={"email": "large@example.com"})
-            assert small.status_code == 202
+            small = await http_client.post(
+                "/api/v1/auth/login",
+                json={"email": "a@b.ru", "password": "p"},
+            )
+            assert small.status_code != 413
 
             async def chunks() -> object:
                 yield b'{"email": "large@example.com", '
-                yield b'"padding": "' + b"x" * 200 + b'"}'
+                yield b'"password": "' + b"x" * 200 + b'"}'
 
             chunked = await http_client.post(
                 "/api/v1/auth/login",
@@ -197,7 +142,7 @@ async def test_public_endpoints_rate_limited_per_ip() -> None:
     settings = build_settings()
     settings.rate_limit_public_per_minute = 1
     await reset_schema(settings)
-    application = create_app(settings)
+    application = create_test_app(settings, FakeCmsClient())
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as http_client:
@@ -210,17 +155,24 @@ async def test_public_endpoints_rate_limited_per_ip() -> None:
 
 
 @pytest.mark.asyncio
-async def test_webhook_rate_limited_per_ip() -> None:
-    settings = build_settings()
-    settings.rate_limit_webhook_per_minute = 1
-    await reset_schema(settings)
-    application = create_app(settings)
-    async with application.router.lifespan_context(application):
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http_client:
-            body = webhook_body("00000000-0000-0000-0000-000000000000")
-            first = await http_client.post("/api/v1/payments/webhook", content=body, headers=webhook_headers(body))
-            assert first.status_code in (401, 404)
-            second = await http_client.post("/api/v1/payments/webhook", content=body, headers=webhook_headers(body))
-            assert second.status_code == 429
-            assert second.json()["error"]["code"] == "rate_limited"
+async def test_prod_settings_require_cms_and_return_url() -> None:
+    from test_ratelimit import prod_settings
+
+    valid = prod_settings()
+    assert valid.cms_api == "https://cms.example"
+    for override in (
+        {"cms_api": None},
+        {"cms_id": None},
+        {"cms_api_key": None},
+        {"cms_token_key": None},
+        {"payment_return_url": None},
+    ):
+        with pytest.raises(ValidationError):
+            prod_settings(**override)
+
+
+def test_fake_cms_forbidden_in_prod() -> None:
+    from test_ratelimit import prod_settings
+
+    with pytest.raises(ValidationError, match="SANTA_CMS_FAKE"):
+        prod_settings(cms_fake=True)

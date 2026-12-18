@@ -9,7 +9,7 @@ import { Skeleton } from "@/shared/ui/skeleton";
 
 export const metadata: Metadata = {
   title: "Вход в игру",
-  description: "Вход в «Тайный Санта 2027» в один клик: ник и email или телефон — без пароля.",
+  description: "Вход и регистрация в «Тайный Санта 2027»: email и пароль.",
   robots: { index: false, follow: false },
 };
 
@@ -33,7 +33,7 @@ export default function EnterPage() {
           Один шаг до подарка
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-muted">
-          Придумайте ник и оставьте email или телефон. Этого достаточно, чтобы участвовать, дарить и получать сюрпризы.
+          Зарегистрируйтесь по email и придумайте пароль или войдите в аккаунт. Это откроет участие, подарки и сюрпризы.
         </p>
         <AppProviders>
           <Suspense
@@ -52,7 +52,7 @@ export default function EnterPage() {
       </section>
 
       <p className="mt-5 max-w-sm text-center text-[11px] leading-relaxed text-faint">
-        Уже зарегистрированы? Переключите режим на «Уже участвую» и войдите по тому же контакту.
+        Уже зарегистрированы? Переключите режим на «Уже участвую» и войдите по своему email.
       </p>
     </main>
   );

@@ -1,11 +1,10 @@
 import httpx
 import pytest
-from conftest import build_settings, reset_schema
+from conftest import build_settings, create_test_app, reset_schema
 from fastapi import FastAPI
 from support import bearer, register
 
 from santa.core.contracts import DonationsContract, PrizesContract
-from santa.main import create_app
 
 
 @pytest.mark.asyncio
@@ -20,7 +19,7 @@ async def test_disabled_modules_do_not_break_the_rest() -> None:
         "realtime",
     ]
     await reset_schema(settings)
-    application = create_app(settings)
+    application = create_test_app(settings)
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -49,7 +48,7 @@ async def test_admin_without_audit_module_returns_404_for_audit(app: FastAPI) ->
     settings = build_settings()
     settings.enabled_modules = ["accounts", "payments", "donations", "leaderboard", "prizes", "admin"]
     await reset_schema(settings)
-    application = create_app(settings)
+    application = create_test_app(settings)
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

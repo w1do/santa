@@ -32,7 +32,7 @@ async def test_demo_seed_is_idempotent_and_reaches_atmosphere_level(
         assert gifts_total == 51
         assert admin is None
         assert len(demo_users) == len(DEMO_NICKNAMES)
-        assert all(user.contact_verified_at is not None for user in demo_users)
+        assert all(user.cms_user_id is not None for user in demo_users)
         assert all(user.is_admin is False for user in demo_users)
     stats = (await client.get("/api/v1/stats")).json()
     assert stats["gifts_count"] == 51
@@ -82,9 +82,9 @@ async def test_seed_marks_users_verified_and_promotes_explicit_admin(app: FastAP
     async with ctx.session_factory() as session:
         admin = await find_user_by_reference(session, "demo1@santa.local")
         assert admin is not None
-        assert admin.contact_verified_at is not None
+        assert admin.cms_user_id is not None
         assert admin.is_admin is True
         other = await find_user_by_reference(session, "demo2@santa.local")
         assert other is not None
-        assert other.contact_verified_at is not None
+        assert other.cms_user_id is not None
         assert other.is_admin is False

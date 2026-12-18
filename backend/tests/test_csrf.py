@@ -1,6 +1,6 @@
 import httpx
 import pytest
-from support import bearer, register, send_webhook
+from support import bearer, create_donation, register
 
 
 @pytest.mark.asyncio
@@ -25,17 +25,16 @@ async def test_cookie_mutation_requires_matching_csrf_token(client: httpx.AsyncC
 
 
 @pytest.mark.asyncio
-async def test_bearer_and_webhook_mutations_do_not_require_csrf(client: httpx.AsyncClient) -> None:
+async def test_bearer_mutations_do_not_require_csrf(client: httpx.AsyncClient) -> None:
     donor = await register(client, "CsrfBearer", "csrf-bearer@example.com")
     client.cookies.clear()
     await register(client, "CsrfReceiver", "csrf-receiver@example.com")
     client.cookies.clear()
-    created = await client.post(
-        "/api/v1/donations",
-        json={"amount_minor": 1000, "message": "Bearer без CSRF"},
+    created = await create_donation(client, str(donor["session_token"]), 1000, "Bearer без CSRF")
+    assert created["status"] == "pending"
+    status = await client.get(
+        f"/api/v1/payments/{created['payment_id']}/status",
         headers=bearer(str(donor["session_token"])),
     )
-    assert created.status_code == 201
-    webhook = await send_webhook(client, created.json()["payment_id"])
-    assert webhook.status_code == 200
-    assert webhook.json()["status"] == "paid"
+    assert status.status_code == 200
+    assert status.json()["status"] == "paid"

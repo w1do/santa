@@ -26,7 +26,7 @@ from santa.core.schemas import (
     UserMini,
 )
 from santa.core.time import ensure_utc, utcnow
-from santa.models import Donation, Gift, User
+from santa.models import Donation, Gift, Payment, User
 from santa.modules.donations.schemas import MAX_MESSAGE_LENGTH
 
 LEADERBOARD_CACHE_KEY = "leaderboard_cache"
@@ -42,6 +42,8 @@ class DonationService:
         user: User,
         amount_minor: int,
         message: str,
+        idempotency_key: str | None = None,
+        return_url: str | None = None,
     ) -> DonationCreatedView:
         if user.is_blocked:
             raise AppError("user_blocked", "Пользователь заблокирован", 403)
@@ -66,21 +68,22 @@ class DonationService:
         payments = self._ctx.services.find(PaymentsContract)
         if payments is None:
             raise AppError("conflict", "Модуль платежей выключен", 409)
-        intent = await payments.create_payment(session, user.id, amount_minor, message)
-        await record_audit(
-            self._ctx,
+        resolved_return_url = return_url or self._ctx.settings.payment_return_url
+        if not resolved_return_url:
+            raise AppError("payment_return_url_unavailable", "URL возврата после оплаты не настроен", 503)
+        intent = await payments.create_payment(
             session,
-            Actor("user", user.id),
-            "donation_requested",
-            "payment",
-            intent.payment_id,
-            {"amount_minor": amount_minor},
+            user.id,
+            amount_minor,
+            message,
+            idempotency_key or "",
+            resolved_return_url,
         )
-        await session.commit()
         return DonationCreatedView(
             payment_id=intent.payment_id,
             status=intent.status,
             amount_minor=intent.amount_minor,
+            redirect_url=intent.redirect_url,
         )
 
     async def fulfill(
@@ -95,6 +98,9 @@ class DonationService:
             payment_uuid = UUID(payment_id)
         except ValueError:
             raise AppError("not_found", "Платёж не найден", 404) from None
+        payment = await session.scalar(select(Payment).where(Payment.id == payment_uuid).with_for_update())
+        if payment is None:
+            raise AppError("not_found", "Платёж не найден", 404)
         existing = await session.scalar(select(Donation).where(Donation.payment_id == payment_uuid))
         if existing is not None:
             existing_gift = await session.scalar(select(Gift).where(Gift.donation_id == existing.id))

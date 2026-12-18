@@ -1,26 +1,20 @@
 import asyncio
 from typing import Any
+from uuid import uuid4
 
 import pytest
-from conftest import build_settings, reset_schema
+from conftest import PASSWORD, build_settings, create_test_app, reset_schema
+from fakes import FakeCmsClient
 from fastapi.testclient import TestClient
-from support import SENT_CODES, webhook_body, webhook_headers
-
-from santa.main import create_app
 
 
 def register_and_token(client: TestClient, nickname: str, email: str) -> str:
     registered = client.post(
         "/api/v1/auth/register",
-        json={"nickname": nickname, "email": email},
+        json={"nickname": nickname, "email": email, "password": PASSWORD},
     )
-    assert registered.status_code == 202
-    verified = client.post(
-        "/api/v1/auth/verify",
-        json={"contact": email, "code": SENT_CODES[email][-1]},
-    )
-    assert verified.status_code == 200
-    token = verified.cookies.get("santa_session")
+    assert registered.status_code == 200
+    token = registered.cookies.get("santa_session")
     assert token
     client.cookies.clear()
     return token
@@ -28,7 +22,7 @@ def register_and_token(client: TestClient, nickname: str, email: str) -> str:
 
 def run_ws_scenario() -> None:
     settings = build_settings()
-    app = create_app(settings)
+    app = create_test_app(settings, FakeCmsClient())
     with TestClient(app) as client:
         first_token = register_and_token(client, "WsSanta", "ws1@example.com")
         register_and_token(client, "WsFriend", "ws2@example.com")
@@ -50,16 +44,15 @@ def run_ws_scenario() -> None:
                 created = client.post(
                     "/api/v1/donations",
                     json={"amount_minor": amount, "message": message},
-                    headers=headers,
+                    headers={**headers, "Idempotency-Key": str(uuid4())},
                 )
                 assert created.status_code == 201
-                body = webhook_body(created.json()["payment_id"])
-                confirmed = client.post(
-                    "/api/v1/payments/webhook",
-                    content=body,
-                    headers=webhook_headers(body),
+                confirmed = client.get(
+                    f"/api/v1/payments/{created.json()['payment_id']}/status",
+                    headers=headers,
                 )
                 assert confirmed.status_code == 200
+                assert confirmed.json()["status"] == "paid"
             messages = [websocket.receive_json() for _ in range(16)]
         kinds = [message["type"] for message in messages]
         assert kinds.count("stats") == 3

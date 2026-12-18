@@ -2,7 +2,7 @@
 
 Коллективный новогодний подарок: участники вносят донат деньгами, система случайно назначает получателя, топ-10 дарителей получает призы. Глобальная мета-игра «Атмосфера» даёт бонусы к тикетам и шансу получить подарок.
 
-Монорепо: `backend/` — FastAPI + SQLAlchemy async + PostgreSQL + Redis + MCP, `frontend/` — Next.js. Вход и регистрация — по одноразовому коду на email или телефон, донат, подарок и очки начисляются только после подписанного вебхука платёжного провайдера. ТЗ лежит в `docs/TZ.md` и `openspec/`.
+Монорепо: `backend/` — FastAPI + SQLAlchemy async + PostgreSQL + Redis + MCP, `frontend/` — Next.js. Вход и регистрация — через headless CMS по email и паролю, донат оформляется подпиской на план-номинал CMS; донат, подарок и очки появляются только после подтверждённого статуса CMS `succeeded`/`active`. ТЗ лежит в `docs/TZ.md` и `openspec/`.
 
 ## Быстрый старт
 
@@ -10,7 +10,7 @@
 make up
 ```
 
-`make up` при отсутствии `.env` создаёт его из `.env.example` со случайными `SANTA_MCP_TOKEN`, `SANTA_PAYMENT_WEBHOOK_SECRET` и `POSTGRES_PASSWORD`, собирает образы, поднимает `postgres` и `redis`, применяет миграции (`migrate`), загружает сид-демо (`seed`), запускает `backend` и `frontend` и ждёт `/ready`. Секреты (`SANTA_MCP_TOKEN`, `POSTGRES_PASSWORD`, `SANTA_DATABASE_URL`, `SANTA_PAYMENT_WEBHOOK_SECRET`) задаются только в `.env`, в `docker-compose.yml` их нет. Если `frontend/Dockerfile` ещё нет, поднимается только backend-стек. Порты dev-стека привязаны к `127.0.0.1`, сервис `seed` включён только профилем `dev`. Контакт демо-админа задаётся явно: `SANTA_DEMO_ADMIN_CONTACT` или `SANTA_ADMIN_CONTACTS` (Makefile подставляет `demo-admin@santa.example` для dev-демо).
+`make up` при отсутствии `.env` создаёт его из `.env.example` со случайными `SANTA_MCP_TOKEN`, `SANTA_CMS_TOKEN_KEY` и `POSTGRES_PASSWORD`, собирает образы, поднимает `postgres` и `redis`, применяет миграции (`migrate`), загружает сид-демо (`seed`), запускает `backend` и `frontend` и ждёт `/ready`. Секреты (`SANTA_MCP_TOKEN`, `SANTA_CMS_TOKEN_KEY`, `CMS_API_KEY`, `POSTGRES_PASSWORD`, `SANTA_DATABASE_URL`) задаются только в `.env`, в `docker-compose.yml` их нет. Если `frontend/Dockerfile` ещё нет, поднимается только backend-стек. Порты dev-стека привязаны к `127.0.0.1`, сервис `seed` включён только профилем `dev`. Контакт демо-админа задаётся явно: `SANTA_DEMO_ADMIN_CONTACT` или `SANTA_ADMIN_CONTACTS` (Makefile подставляет `demo-admin@santa.example` для dev-демо).
 
 Адреса:
 
@@ -23,7 +23,7 @@ make up
 
 ## Прод-стек
 
-`docker-compose.prod.yml` — отдельный контур для сервера: Caddy публикует только 80/443 и терминирует TLS, а `postgres`, `redis`, `backend` и `frontend` доступны только во внутренней сети (`expose`); сервиса `seed` нет. Перед запуском задайте сильные значения из `.env.example`: `POSTGRES_PASSWORD`, `SANTA_DATABASE_URL`, `SANTA_MCP_TOKEN`, `SANTA_CORS_ORIGINS`, `SANTA_TRUSTED_PROXIES`, `SANTA_MCP_ALLOWED_HOSTS`, `SANTA_MCP_SCOPES`, `SANTA_PAYMENT_WEBHOOK_SECRET`, `SANTA_PAYMENT_PROVIDER=http`, `SANTA_CONTACT_SENDER_URL`, `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL`. Compose сам выставляет `SANTA_ENV=prod`, `SANTA_COOKIE_SECURE=true`, `SANTA_HSTS=true` и `SANTA_DOCS_ENABLED=false`; небезопасные значения `Settings` останавливают старт backend.
+`docker-compose.prod.yml` — отдельный контур для сервера: Caddy публикует только 80/443 и терминирует TLS, а `postgres`, `redis`, `backend` и `frontend` доступны только во внутренней сети (`expose`); сервиса `seed` нет. Перед запуском задайте сильные значения из `.env.example`: `POSTGRES_PASSWORD`, `SANTA_DATABASE_URL`, `SANTA_MCP_TOKEN`, `SANTA_CORS_ORIGINS`, `SANTA_TRUSTED_PROXIES`, `SANTA_MCP_ALLOWED_HOSTS`, `SANTA_MCP_SCOPES`, `CMS_API`, `CMS_ID`, `CMS_API_KEY`, `SANTA_CMS_TOKEN_KEY`, `SANTA_PAYMENT_RETURN_URL`, `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL`. Compose сам выставляет `SANTA_ENV=prod`, `SANTA_COOKIE_SECURE=true`, `SANTA_HSTS=true` и `SANTA_DOCS_ENABLED=false`; небезопасные значения `Settings` останавливают старт backend. Цены планов-номиналов и их состав требуют отдельного подтверждения человека; планы заводятся оператором в CMS.
 
 ```bash
 docker compose -f docker-compose.prod.yml up -d --build
@@ -35,14 +35,14 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 | Команда | Что делает |
 |---|---|
-| `make env` | Создать `.env` из `.env.example` с правами 600 и случайными `SANTA_MCP_TOKEN`, `SANTA_PAYMENT_WEBHOOK_SECRET`, `POSTGRES_PASSWORD` |
+| `make env` | Создать `.env` из `.env.example` с правами 600 и случайными `SANTA_MCP_TOKEN`, `SANTA_CMS_TOKEN_KEY`, `POSTGRES_PASSWORD` |
 | `make up` | Сборка, запуск стека и ожидание `/ready` |
 | `make down` | Остановить стек |
 | `make logs` | Логи сервисов |
 | `make test` | Поднять postgres, создать `santa_test`, прогнать pytest и проверить пороги покрытия (общий 85%, `modules/payments` и `modules/accounts` по 90%) |
 | `make lint` | ruff, ruff format --check, mypy --strict; плюс lint/typecheck frontend, если есть `frontend/package.json` |
 | `make seed` | Повторно запустить идемпотентный сид |
-| `make demo` | Прогон сценария: регистрация с кодом → донат → dev-мок вебхука → жеребьёвка → атмосфера → лента → лидерборд → фиксация → розыгрыш → выплаты |
+| `make demo` | Прогон сценария: регистрация/вход через CMS → донат (подписка CMS) → подтверждение статуса → жеребьёвка → атмосфера → лента → лидерборд → фиксация → розыгрыш → выплаты |
 | `make smoke` | Чистый запуск: `down -v`, `make up`, проверка `/ready` 200, сид-данных в `/api/v1/stats` и `:3300` 200; стек остаётся поднятым |
 | `make smoke-prod` | Проверка запущенного прод-стека через прокси (`SMOKE_PROD_URL`): `/docs`, `/redoc`, `/openapi.json` отвечают 404, на `/` есть HSTS и CSP |
 
@@ -57,10 +57,10 @@ SANTA_TEST_DATABASE_URL=postgresql+asyncpg://santa:santa@localhost:5440/santa_te
 
 ## Демо-доступы
 
-- Демо-админ: контакт из `SANTA_DEMO_ADMIN_CONTACT` или `SANTA_ADMIN_CONTACTS` (явно, Makefile подставляет `demo-admin@santa.example`)
-- Демо-участники: `demo1@santa.local` … `demo15@santa.local` с никами DmitryFX, AlexGame, Katyusha, DenisAI, DevMax, Den4ik, MaxPower и др.
-- Вход и регистрация по коду: `POST /api/v1/auth/register` или `/auth/login` отвечают 202 `{"status": "code_sent"}`, сессия выдаётся только `POST /auth/verify` с кодом; в `dev` код пишет в лог backend `LogContactSender` и доступен через `GET /api/v1/auth/dev/code`, в `prod` — отправитель по `SANTA_CONTACT_SENDER_URL`.
-- Платёж: `POST /api/v1/donations` создаёт платёж `pending`, донат, подарок и очки появляются только после подписанного вебхука `POST /api/v1/payments/webhook` (заголовок `X-Santa-Signature`, HMAC-SHA256 от `SANTA_PAYMENT_WEBHOOK_SECRET`).
+- Демо-админ: email из `SANTA_DEMO_ADMIN_CONTACT` или `SANTA_ADMIN_CONTACTS` (явно, Makefile подставляет `demo-admin@santa.example`)
+- Демо-участники: `demo1@santa.local` … `demo15@santa.local` с никами DmitryFX, AlexGame, Katyusha, DenisAI, DevMax, Den4ik, MaxPower и др.; сид создаёт локальные профили для ленты и лидерборда, вход в них идёт через CMS
+- Вход и регистрация: `POST /api/v1/auth/register {nickname, email, password}` и `POST /api/v1/auth/login {email, password}` вызывают CMS visitor auth и отвечают 200 `{user}`; сессия — HttpOnly cookie `santa_session` и CSRF-cookie `santa_csrf`, токен CMS хранится только на сервере в зашифрованном виде и проверяется через CMS `GET /api/v1/auth/me`
+- Платёж: `POST /api/v1/donations` с необязательным `Idempotency-Key` и `return_url?` сопоставляет сумму с активным планом CMS, создаёт подписку и возвращает `redirect_url`; донат, подарок и очки появляются только после подтверждения CMS `succeeded`/`active` (локальный статус `paid`, проверка через `GET /api/v1/payments/{public_id}/status` и фоновую сверку)
 - MCP: заголовок `Authorization: Bearer <SANTA_MCP_TOKEN из .env>`.
 
 ## CI
@@ -100,3 +100,7 @@ pnpm --dir frontend test:e2e
 - `frontend/next.config.ts` в production отдаёт CSP и `Strict-Transport-Security` (в dev HSTS не выставляется); прокси `/api/v1` добавляет реальный адрес клиента в `X-Forwarded-For`.
 - Lighthouse: поднять прод на 3300 и выполнить `CHROME_PATH=<chrome> pnpm --dir frontend lighthouse`; бюджеты и ассерты — `frontend/lighthouserc.json`. Скриншоты экранов Playwright кладёт в `frontend/tests/screenshots/` (не коммитятся).
 - Ассеты фона пересобираются из референса скриптом `pnpm --dir frontend assets` (нужен PNG-референс в корне репозитория).
+
+## Лицензия
+
+Проприетарная лицензия, все права защищены: [LICENSE](LICENSE). Разрешение на использование — только письмом на info@w1do.ru.

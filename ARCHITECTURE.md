@@ -5,11 +5,13 @@
 ```
 frontend (Next.js, :3300)  --REST /api/v1-->  backend (FastAPI, :8300)  -->  postgres:16
         |                                          |  \
-        +-------- WebSocket /api/v1/ws -----------+   +-- MCP /mcp (Streamable HTTP, Bearer)
-                                                   +-- фоновая задача (фиксация, розыгрыш)
+        |                                          |   +-- MCP /mcp (Streamable HTTP, Bearer)
+        |                                          |   +-- фоновая задача (сверка платежей, фиксация, розыгрыш)
+        |                                          +------> CMS API (server-to-server: X-Api-Key, visitor Bearer)
+        +-------- WebSocket /api/v1/ws -----------+
 ```
 
-Backend — модульный монолит. Доменная логика живёт в сервисном слое, REST-роуты и MCP-инструменты — тонкие адаптеры над одними и теми же сервисами. Состояние WebSocket хранится в памяти процесса, поэтому backend рассчитан на одну реплику.
+Backend — модульный монолит. Доменная логика живёт в сервисном слое, REST-роуты и MCP-инструменты — тонкие адаптеры над одними и теми же сервисами. Состояние WebSocket хранится в памяти процесса, поэтому backend рассчитан на одну реплику. Регистрация, вход и приём оплаты вынесены в headless CMS: браузер общается только с backend Santa (кроме top-level перехода на страницу оплаты CMS), все вызовы CMS идут server-to-server с `X-Api-Key`.
 
 ## Модули и реестр
 
@@ -25,8 +27,9 @@ Backend — модульный монолит. Доменная логика ж�
 
 | Модуль | Ответственность | Контракт для соседей |
 |---|---|---|
-| `accounts` | Регистрация и вход по одноразовому коду, `auth_challenges`, сессии, профиль `Me`, роли из `SANTA_ADMIN_CONTACTS` только подтверждённым контактам | — |
-| `payments` | `PaymentProvider`, `MockPaymentProvider` только в `dev`, платежи `pending → paid/failed`, подписанный вебхук и идемпотентность по `event_id` | `PaymentsContract` |
+| `accounts` | Регистрация и вход через CMS visitor auth (email+пароль), локальный профиль с `users.cms_user_id`, сессии с шифрованным токеном CMS, проверка сессии через CMS, профиль `Me`, роль из `SANTA_ADMIN_CONTACTS` по email | — |
+| `payments` | планы-номиналы CMS, подписка на донат, подтверждение статуса опросом и фоновой сверкой, отмена рекуррентной подписки, идемпотентность по `Idempotency-Key` и `cms_payment_id` | `PaymentsContract` |
+| `cms` (пакет, не ModuleSpec) | `CmsClient`/`HttpCmsClient`/`NullCmsClient`, шифрование visitor-токена `CmsTokenCipher`, маппинг ошибок CMS | `AppContext.cms`, `AppContext.token_cipher` |
 | `donations` | Создание доната, жеребьёвка, отложенное назначение получателя, история донатов и полученных подарков | `DonationsContract` |
 | `atmosphere` | Очки, глобальные и личные уровни, тикеты, шанс, `/stats` | `AtmosphereContract` |
 | `feed` | Публичная лента и детали подарка с учётом тайны дарителя | `FeedContract` |
@@ -60,38 +63,53 @@ Backend — модульный монолит. Доменная логика ж�
 - Тикеты: `points × (1 + global_bonus) × personal_mult`. Шанс: `min(1, 1/N × (1 + global_bonus) × personal_mult)`, где N — число незаблокированных пользователей.
 - Жеребьёвка: случайный незаблокированный получатель, не равный дарителю; выбор через `ORDER BY random()` c `FOR UPDATE SKIP LOCKED`; отложенные подарки (`status=unassigned`) назначаются в транзакции при регистрации или разблокировке участника.
 - Даты и фаза: `before_start → active → frozen → drawn`. Донаты принимаются только в `active`. Фиксация — снимок трёх бордов в `results_snapshots`; после фиксации лидерборд не меняется. Розыгрыш использует замороженный борд `santa_index`: фонд = `prize_fund_share × пул`, доли 40/20/10 и 30%/7 для 4–10 мест, выплаты `status=mock`; повторный розыгрыш — 409 `already_drawn`.
-- Фоновая задача (lifespan, каждые ~15 с) идемпотентно фиксирует результаты после `deadline` и запускает розыгрыш после `draw_at`. Чтение лидерборда после дедлайна также фиксирует снимок.
+- Фоновая задача (lifespan, каждые ~15 с) идемпотентно фиксирует результаты после `deadline` и запускает розыгрыш после `draw_at`; она же сверяет неоплаченные платежи со статусом CMS и повторяет отмену рекуррентных подписок. Чтение лидерборда после дедлайна также фиксирует снимок.
+- Платёж живёт `pending` до `SANTA_PAYMENT_TTL_SECONDS` (по умолчанию 24 ч, отсчёт от `created_at`); донат, подарок, очки и тикеты появляются только после подтверждённого статуса CMS `succeeded`/`active`, один раз и под блокировкой строки платежа. Локальные статусы платежа: `pending → paid/failed/expired`.
 - Конфиг хранится в БД (`app_config`, id=1) с дефолтами: донаты с 2026-12-01T00:00Z, дедлайн и раскрытие 2027-01-11T23:59Z, розыгрыш 2027-01-12T00:00Z, `prize_fund_share=0.30`, `goal_minor=100000000`, `min_donation_minor=100`.
 - Секретность: получатель не видит дарителя до `reveal_at`, в публичной ленте получатель скрыт до `reveal_at`; чужой подарок — 403.
 
 ## Аутентификация и безопасность
 
-- Паролей нет: `POST /auth/register` и `POST /auth/login` создают челлендж и отвечают 202 `{"status": "code_sent"}` без сессии и `session_token`; `POST /auth/verify` проверяет 6-значный код и только после этого создаёт сессию и ставит cookie. Код хранится в `auth_challenges` как HMAC-хэш, живёт `SANTA_OTP_TTL_SECONDS`, ограничен `SANTA_OTP_MAX_ATTEMPTS`; пауза повторной отправки — `SANTA_OTP_RESEND_SECONDS` (в окне паузы код не отправляется, ответ тот же), после неё новый код инвалидирует прежний челлендж. Ответы существующего и неизвестного контакта одинаковы.
-- `ContactSender`: в `dev` — `LogContactSender` (код в лог backend и буфер `GET /api/v1/auth/dev/code`, маршрут только для dev), в `prod` — HTTP-отправитель по `SANTA_CONTACT_SENDER_URL` (обязателен в prod); без настроенного отправителя запрос кода возвращает 503 `contact_sender_unavailable`.
-- Сессия: случайный токен, в БД только SHA-256. Транспорт: `Authorization: Bearer <token>` или httpOnly cookie `santa_session` (SameSite=Lax) + читаемая cookie `santa_csrf`. Мутации с cookie требуют `X-CSRF-Token`, равный cookie `santa_csrf` (double-submit, сравнение `compare_digest`).
-- Уникальность ника, email и телефона — функциональные уникальные индексы по `lower(...)`; дубликаты — 409 `contact_taken` / `nickname_taken`.
-- Rate limiting: вход/регистрация — по адресу клиента (X-Forwarded-For принимается только от `SANTA_TRUSTED_PROXIES`), создание донатов — по пользователю (10/час по умолчанию), `/feed`, `/stats` и `/leaderboard` — по адресу (120/мин), вебхук платежей — по адресу (60/мин), MCP — по токену (120/мин); общий счётчик в Redis (`SANTA_REDIS_URL`, атомарный Lua со скользящим окном), в `dev` без Redis — в памяти процесса с предупреждением в лог. Размер тела запроса ограничен `SANTA_MAX_BODY_BYTES` (413 `payload_too_large`).
-- Админ — флаг `is_admin`; роль выдаётся только пользователю с подтверждённым контактом из `SANTA_ADMIN_CONTACTS` при старте и сразу после `verify`.
+- Регистрация и вход — через headless CMS visitor auth: `POST /api/v1/auth/register {nickname, email, password}` и `POST /api/v1/auth/login {email, password}` вызывают CMS server-to-server с `X-Api-Key`; пароль хранится только в CMS, одноразовые коды и их отправители не используются. Регистрация отвечает 200 `{user}` с cookie, вход — 200. Santa хранит локальный профиль: `users.cms_user_id` (`String(64)`, уникальный, nullable), `nickname`, `email`-зеркало из CMS, `public_id`, `avatar_seed`, `is_admin`, очки и уровни; `phone`, `contact_verified_at` и таблица `auth_challenges` удалены. Старые профили без `cms_user_id` сохраняются для истории и при входе через CMS с тем же email могут связаться.
+- Сессия: случайный токен Santa, в БД только SHA-256; токен посетителя CMS хранится в `auth_sessions.cms_token_encrypted` в зашифрованном виде (Fernet, `SANTA_CMS_TOKEN_KEY`) и браузеру не передаётся. Транспорт: httpOnly cookie `santa_session` (SameSite=Lax) + читаемая cookie `santa_csrf`; мутации с cookie требуют `X-CSRF-Token`, равный `santa_csrf` (double-submit, сравнение `compare_digest`). MCP получает session token только своим интерфейсом.
+- Проверка сессии CMS: refresh-эндпоинта нет; каждый авторизованный запрос (`CurrentUser` в `api/deps.py`) вызывает CMS `GET /api/v1/auth/me`. При 401 CMS сессия Santa с этим токеном удаляется, ответ — 401 `unauthorized`; при `blocked=true` — 403 `user_blocked`; при ошибке CMS — 503/502 по маппингу. `GET /me` читает локальный профиль после этой проверки. `POST /auth/logout` требует сессию, удаляет её, очищает cookie и best-effort вызывает CMS logout; ответ 204, повтор с удалённым токеном — 401.
+- Уникальность ника и email-зеркала — функциональные уникальные индексы по `lower(...)`; дубликаты — 409 `nickname_taken` / `email_taken`. Телефон не хранится и не используется для входа.
+- Rate limiting: вход/регистрация — по адресу клиента (X-Forwarded-For принимается только от `SANTA_TRUSTED_PROXIES`), создание донатов — по пользователю (10/час по умолчанию), `/feed`, `/stats` и `/leaderboard` — по адресу (120/мин), MCP — по токену (120/мин); общий счётчик в Redis (`SANTA_REDIS_URL`, атомарный Lua со скользящим окном), в `dev` без Redis — в памяти процесса с предупреждением в лог. Размер тела запроса ограничен `SANTA_MAX_BODY_BYTES` (413 `payload_too_large`).
+- Админ — флаг `is_admin`; роль выдаётся только пользователю, чей email-адрес из CMS входит в `SANTA_ADMIN_CONTACTS`, при старте, регистрации и входе; телефоны в списке не используются.
 - Только параметризованные запросы SQLAlchemy; поиск и сортировки — по whitelist, `%`/`_` в поиске экранируются; лимиты и курсоры валидируются.
-- Ошибки: `{"error":{"code","message","details"}}`; traceback наружу не отдаётся, подробности — в JSON-логах structlog. Заголовки безопасности выставляются middleware: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` для API-ответов (исключая документацию только при `SANTA_DOCS_ENABLED=true`); `Strict-Transport-Security` добавляется при `SANTA_HSTS=true`. Ответ 429 содержит `Retry-After`. CORS — только из настроек (звёздочка запрещена валидатором).
-- Аудит: все изменения и вызовы MCP пишутся в `audit_log`; секретные поля в payload маскируются (`token`, `secret`, `password`, `csrf`).
-- MCP: `/mcp` закрыт Bearer-токенами `SANTA_MCP_TOKEN`/`SANTA_MCP_TOKENS` со scopes (`SANTA_MCP_SCOPES`; `SANTA_MCP_TOKEN_PREVIOUS` для ротации); инструмент вне scope скрыт и отвечает `forbidden`; вызов пишет `mcp.<имя>` с префиксом токена; разрушительные инструменты требуют `confirm=true` и без него возвращают `confirmation_required`. WebSocket проверяет Origin по `SANTA_CORS_ORIGINS`, ограничивает соединения (`SANTA_WS_*`), размер сообщения (`SANTA_WS_MAX_MESSAGE_BYTES`) и частоту сообщений; истёкшие `auth_sessions` и `auth_challenges` удаляет фоновая задача `cleanup_expired_auth`.
+- Ошибки: `{"error":{"code","message","details"}}`; traceback наружу не отдаётся, подробности — в JSON-логах structlog. Заголовки безопасности выставляются middleware: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` для API-ответов (исключая документацию только при `SANTA_DOCS_ENABLED=true`); `Strict-Transport-Security` добавляется при `SANTA_HSTS=true`. Ответ 429 содержит `Retry-After`. CORS — только из настроек (звёздочка запрещена валидатором); для CMS CORS не используется.
+- Аудит: все изменения и вызовы MCP пишутся в `audit_log`; секретные поля в payload маскируются (`token`, `secret`, `password`, `csrf`), ключ CMS и visitor-токен в аудит и логи не попадают.
+- MCP: `/mcp` закрыт Bearer-токенами `SANTA_MCP_TOKEN`/`SANTA_MCP_TOKENS` со scopes (`SANTA_MCP_SCOPES`; `SANTA_MCP_TOKEN_PREVIOUS` для ротации); инструмент вне scope скрыт и отвечает `forbidden`; вызов пишет `mcp.<имя>` с префиксом токена; разрушительные инструменты требуют `confirm=true` и без него возвращают `confirmation_required`. MCP `auth_register`/`auth_login`/`auth_logout` работают через CMS; `auth_verify` и `payments_mock_complete` удалены. WebSocket проверяет Origin по `SANTA_CORS_ORIGINS`, ограничивает соединения (`SANTA_WS_*`), размер сообщения (`SANTA_WS_MAX_MESSAGE_BYTES`) и частоту сообщений; истёкшие `auth_sessions` удаляет фоновая задача `cleanup_expired_auth`.
 
 ## База данных
 
-Таблицы: `users`, `auth_sessions`, `auth_challenges`, `payments`, `donations`, `gifts`, `atmosphere_state`, `app_config`, `results_snapshots`, `draws`, `payouts`, `audit_log`. Миграции — Alembic (`backend/alembic`), naming convention и `compare_type` включены. Все времена — `TIMESTAMPTZ` в UTC.
+Таблицы: `users`, `auth_sessions`, `payments`, `donations`, `gifts`, `atmosphere_state`, `app_config`, `results_snapshots`, `draws`, `payouts`, `audit_log`. В `users` — `cms_user_id` (unique), `nickname`, `email`-зеркало, `avatar_seed`, `is_admin`, очки; в `auth_sessions` — `cms_token_encrypted` (шифротекст) и CSRF; в `payments` — `plan_code`, `idempotency_key`, `cms_payment_id` (unique), `cms_subscription_id`, `redirect_url`, `cms_cancel_pending`, `cms_canceled_at`, `confirmed_at`, статус `pending|paid|failed|expired`; отдельной колонки `expires_at` нет, TTL считается от `created_at`. Миграции — Alembic (`backend/alembic`), naming convention и `compare_type` включены. Все времена — `TIMESTAMPTZ` в UTC.
 
-## Внешние вызовы и провайдеры
+## Внешние вызовы и CMS
 
-`PaymentProvider` (`backend/src/santa/modules/payments/provider.py`): `create_payment(amount_minor)` возвращает `pending`; исход оплаты клиент не задаёт. `MockPaymentProvider` используется только при `SANTA_ENV=dev` и `SANTA_PAYMENT_PROVIDER=mock` (в prod `mock` запрещён валидацией `Settings`), реальные списания не выполняются. Событие провайдера приходит на `POST /api/v1/payments/webhook` с сырым телом и подписью `X-Santa-Signature` (HMAC-SHA256 от `SANTA_PAYMENT_WEBHOOK_SECRET`); подпись проверяется до разбора тела. Обработчик блокирует строку платежа `SELECT ... FOR UPDATE`, переводит `pending` в `paid` или `failed`, пишет `provider_event_id` из необязательного `event_id` и не применяет повтор. Донат, подарок, очки и событие `DonationConfirmed` создаются только после статуса `paid`; эндпоинта клиентского подтверждения нет. В `dev` доступны `POST /api/v1/payments/dev/mock-webhook/{payment_id}` и MCP `payments_mock_complete`, которые формируют подписанное событие через мок и проводят его общим обработчиком; в `prod` они отвечают 404/отсутствуют.
+Пакет `backend/src/santa/modules/cms/` (`client.py`, `crypto.py`, `mapping.py`) — единственный адаптер к headless CMS (`CMS_API`, `CMS_ID`, `CMS_API_KEY`, `SANTA_CMS_TOKEN_KEY`). Запросы идут server-to-server на `CMS_API` + `/api/v1/...` с `X-Api-Key`; вызовы от имени посетителя добавляют `Authorization: Bearer <visitor token>`; подписка и отмена передают `Idempotency-Key`. Браузер к CMS не обращается, CORS для CMS не используется; возможен только top-level переход на `payment.redirect_url`. Таймаут — `SANTA_CMS_TIMEOUT_SECONDS`; попыток не более `SANTA_CMS_RETRY_ATTEMPTS` (включая первую) на сетевых сбоях, 5xx и 429; `Retry-After` (число секунд) соблюдается с ограничением `SANTA_CMS_RETRY_MAX_SECONDS`, иначе задержка `SANTA_CMS_RETRY_BASE_SECONDS × 2^n` с джиттером 0.5..1.5. После попыток: 429 → `too_many_attempts` для login/register, `cms_rate_limited` иначе; 5xx/сеть/таймаут → 503 `cms_unavailable`. Маппинг ошибок: login 401/422 → `invalid_credentials`, register 422 про email → `email_taken`, 401 visitor → `cms_unauthorized`/`unauthorized`, 422 → `validation_failed`, 404 → `cms_not_found`, прочее → `cms_error`. Visitor-токен хранится только на сервере в `auth_sessions.cms_token_encrypted` (Fernet) и при 401 CMS инвалидирует сессию; refresh-эндпоинта нет. Без корректных CMS-настроек используется `NullCmsClient`, вызовы дают 503 `cms_unavailable`; секреты CMS не логируются.
+
+Платежи: планы-номиналы (100/500/1000 ₽ и т.д., любые уникальные коды) заводятся оператором в CMS через admin API/MCP; Santa читает активные планы `GET /api/v1/pay/plans`, выбирает неархивный план с `price_minor == amount_minor` и валютой RUB (первый по коду; при отсутствии — 422 `payment_plan_not_found`) и создаёт подписку `POST /api/v1/pay/subscriptions {plan_code, return_url}` с ключом CMS `donation-<payment_id>`; в ответе сохраняются `cms_subscription_id`, `cms_payment_id`, `redirect_url`. `return_url` берётся из тела доната или `SANTA_PAYMENT_RETURN_URL` (иначе 503 `payment_return_url_unavailable`); `Idempotency-Key` необязателен, без него генерируется UUID, повтор по ключу возвращает существующий платёж. Публичного GET платежа в CMS нет: статус получается через `GET /api/v1/pay/subscriptions` токеном владельца при `GET /api/v1/payments/{public_id}/status` (возврат пользователя; при ошибке CMS — 503 `cms_unavailable`) и фоновой сверкой в `run_background` (до 100 платежей `pending`/`cms_cancel_pending` за цикл, по каждому используется токен владельца из активной сессии, 401-сессии удаляются). Оплата подтверждается только статусом CMS `succeeded`/`active` (`grants_access=true`), при этом локальный статус становится `paid`; после этого в одной транзакции под `SELECT ... FOR UPDATE` создаются донат, подарок, очки, тикеты и аудит `donation_confirmed`, публикуются `DonationConfirmed`/`AtmosphereLevelReached`. Затем рекуррентная подписка (`day|month|year`) отменяется `POST /api/v1/pay/subscriptions/{subscription}/cancel` с ключом `cancel-<payment_id>`; при ошибке `cms_cancel_pending` остаётся и отмена повторяется фоном; повторные списания не создают новых эффектов. Неоплаченный платёж ждёт свежей сессии владельца и по истечении `SANTA_PAYMENT_TTL_SECONDS` от `created_at` переходит в `expired` без эффектов. Собственного обработчика уведомлений провайдера, подписи запросов и мок-провайдера нет: соответствующий маршрут, dev-маршруты и MCP `payments_mock_complete` удалены, `PaymentProvider`/`MockPaymentProvider` и их настройки удалены.
 
 ## Переменные окружения
 
-Префикс `SANTA_`; значения по умолчанию — из `Settings` (`backend/src/santa/settings.py`), отличия локального compose указаны в строках. Секреты (`SANTA_MCP_TOKEN`) в репозиторий не коммитятся, `.env` в `.gitignore`.
+Префикс `SANTA_` у настроек Santa; CMS-переменные `CMS_API`, `CMS_ID`, `CMS_API_KEY` задаются заказчиком (допускаются алиасы `SANTA_CMS_API`, `SANTA_CMS_ID`, `SANTA_CMS_API_KEY`). Значения по умолчанию — из `Settings` (`backend/src/santa/settings.py`), отличия локального compose указаны в строках. Секреты (`SANTA_MCP_TOKEN`, `SANTA_CMS_TOKEN_KEY`, `CMS_API_KEY`) в репозиторий не коммитятся, `.env` в `.gitignore`.
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
-| `SANTA_ENV` | `prod` в Settings; `dev` в docker-compose.yml | Окружение: `dev` или `prod`; мок-провайдер и лог-отправитель кодов только в `dev`; в `prod` обязательны безопасные флаги, CORS, доверенные прокси, MCP-хосты, Redis, секрет вебхука ≥32 символов и сильный пароль БД |
+| `CMS_API` | нет (обязателен в prod) | База API headless CMS без пути, например `https://backend.w1do.ru`; запросы идут на `CMS_API` + `/api/v1/...`; в dev при отсутствии используется `NullCmsClient` (503) |
+| `CMS_ID` | нет (обязателен в prod) | Идентификатор проекта CMS; в site-запросах проект определяется `X-Api-Key`, отдельный заголовок не передаётся |
+| `CMS_API_KEY` | нет (обязателен в prod) | Секретный проектный ключ CMS в заголовке `X-Api-Key`; не логируется и не отдаётся клиенту |
+| `SANTA_CMS_TOKEN_KEY` | нет (обязателен в prod; в dev при пустом — производный от MCP-токена/дев-значения) | Ключ Fernet для шифрования visitor-токена CMS в `auth_sessions.cms_token_encrypted`; невалидная строка преобразуется в ключ через SHA-256 |
+| `SANTA_CMS_FAKE` | `false` (в `.env.example` для dev/e2e — `true`; в prod запрещён валидацией) | Встроенная fake CMS в процессе backend для dev/e2e: регистрация/вход, планы 100/500/1000 ₽ и локальная страница оплаты; в prod старт с ней запрещён |
+| `SANTA_CMS_SESSION_CACHE_SECONDS` | `30` | TTL in-memory кэша проверки сессии CMS (`GET /api/v1/auth/me`) по хэшу сессии; `0` — кэш выключен; logout и 401 сбрасывают запись |
+| `SANTA_CMS_TIMEOUT_SECONDS` | `5` | Таймаут одного HTTP-запроса к CMS |
+| `SANTA_CMS_RETRY_ATTEMPTS` | `4` | Всего попыток запроса к CMS (включая первую) при 429/5xx/сетевой ошибке |
+| `SANTA_CMS_RETRY_BASE_SECONDS` | `0.2` | Базовая пауза экспоненциального backoff к CMS |
+| `SANTA_CMS_RETRY_MAX_SECONDS` | `3` | Верхняя граница задержки backoff и `Retry-After` (в секундах) |
+| `SANTA_PAYMENT_TTL_SECONDS` | `86400` (24 ч) | Срок жизни неоплаченного платежа (от `created_at`) до статуса `expired` |
+| `SANTA_PAYMENT_RETURN_URL` | `http://localhost:3300/` в dev; в prod обязателен (алиас `PAYMENT_RETURN_URL`) | URL возврата после оплаты, если он не передан в теле доната; должен быть адресом сайта в настройках CMS |
+| `SANTA_ENV` | `prod` в Settings; `dev` в docker-compose.yml | Окружение: `dev` или `prod`; в `prod` обязательны безопасные флаги, CORS, доверенные прокси, MCP-хосты, Redis, CMS-настройки, сильный пароль БД |
 | `SANTA_DATABASE_URL` | `postgresql+asyncpg://santa:santa@localhost:5440/santa` в Settings; `postgresql+asyncpg://santa:santa@postgres:5432/santa` в compose | Строка подключения SQLAlchemy async |
 | `SANTA_DATABASE_ECHO` | `false` | Печать SQL в лог |
 | `SANTA_MCP_TOKEN` | нет (нужен `SANTA_MCP_TOKEN` или `SANTA_MCP_TOKENS`, ≥16 символов) | Bearer-токен MCP с полными правами |
@@ -99,8 +117,8 @@ Backend — модульный монолит. Доменная логика ж�
 | `SANTA_MCP_TOKENS` | пусто | MCP-токены со scope: `токен:scope[,..]`, токены через `;` или перенос строки |
 | `SANTA_MCP_SCOPES` | пусто (все) | Разрешённые scopes MCP через запятую: `content.read`, `content.write`, `payments.write`, `admin`, `auth`; в `prod` обязателен непустой список |
 | `SANTA_ENABLED_MODULES` | все 10 модулей | Список включаемых модулей через запятую |
-| `SANTA_ADMIN_CONTACTS` | пусто | Email/телефоны администраторов через запятую; роль только у подтверждённого контакта, без значения по умолчанию |
-| `SANTA_DEMO_ADMIN_CONTACT` | пусто | Явный контакт администратора для dev-демо и сида; `admin@santa.local` отклоняется |
+| `SANTA_ADMIN_CONTACTS` | пусто | Email администраторов через запятую; роль по email-зеркалу из CMS, телефоны не используются |
+| `SANTA_DEMO_ADMIN_CONTACT` | пусто | Явный email администратора для dev-демо и сида; `admin@santa.local` отклоняется |
 | `SANTA_CORS_ORIGINS` | `http://localhost:3300` | Разрешённые Origin фронтенда |
 | `SANTA_MCP_ALLOWED_HOSTS` | пусто | Проверка Host и DNS-rebinding для MCP; при заданном списке включена всегда, в `prod` список обязателен |
 | `SANTA_TRUSTED_PROXIES` | пусто | IP/CIDR доверенных прокси через запятую; X-Forwarded-For доверяется только от них, в `prod` список обязателен |
@@ -112,7 +130,6 @@ Backend — модульный монолит. Доменная логика ж�
 | `SANTA_RATE_LIMIT_AUTH_PER_MINUTE` | `30` | Лимит register/login с адреса в минуту |
 | `SANTA_RATE_LIMIT_DONATIONS_PER_HOUR` | `10` | Лимит создания донатов с аккаунта в час |
 | `SANTA_RATE_LIMIT_PUBLIC_PER_MINUTE` | `120` | Лимит `/feed`, `/stats`, `/leaderboard` с адреса в минуту |
-| `SANTA_RATE_LIMIT_WEBHOOK_PER_MINUTE` | `60` | Лимит вебхука платежей с адреса в минуту |
 | `SANTA_RATE_LIMIT_MCP_PER_MINUTE` | `120` | Лимит MCP-вызовов с токена в минуту |
 | `SANTA_MAX_BODY_BYTES` | `65536` | Максимальный размер тела HTTP-запроса в байтах (413 `payload_too_large`) |
 | `SANTA_WS_MAX_TOTAL_CONNECTIONS` | `1000` | Максимум одновременных WebSocket-соединений |
@@ -120,15 +137,9 @@ Backend — модульный монолит. Доменная логика ж�
 | `SANTA_WS_MAX_CONNECTIONS` | нет | Синоним `SANTA_WS_MAX_TOTAL_CONNECTIONS`; если задан, имеет приоритет |
 | `SANTA_WS_MAX_PER_IP` | нет | Синоним `SANTA_WS_MAX_CONNECTIONS_PER_IP`; если задан, имеет приоритет |
 | `SANTA_WS_MAX_MESSAGE_BYTES` | `4096` | Максимальный размер входящего WebSocket-сообщения (иначе close 1009) |
-| `SANTA_PAYMENT_WEBHOOK_SECRET` | нет (генерирует `make env`) | Секрет HMAC-SHA256 для заголовка `X-Santa-Signature` вебхука платежей; в prod от 32 символов |
-| `SANTA_PAYMENT_PROVIDER` | `mock` в dev, `http` в prod | Платёжный провайдер; `mock` запрещён при `SANTA_ENV=prod` |
-| `SANTA_OTP_TTL_SECONDS` | `600` | Срок жизни кода подтверждения контакта |
-| `SANTA_OTP_RESEND_SECONDS` | `60` | Пауза перед повторной отправкой кода; ответ остаётся тем же |
-| `SANTA_OTP_MAX_ATTEMPTS` | `5` | Число попыток проверки кода до инвалидации челленджа |
-| `SANTA_AUTH_CLEANUP_INTERVAL_SECONDS` | `3600` | Период фоновой чистки истёкших `auth_sessions` и `auth_challenges` |
-| `SANTA_CONTACT_SENDER_URL` | нет | URL HTTP-отправителя кодов подтверждения; в `prod` обязателен |
-| `SANTA_BACKGROUND_ENABLED` | `true` | Фоновая фиксация и розыгрыш |
-| `SANTA_BACKGROUND_INTERVAL_SECONDS` | `15` | Период фоновой проверки дат |
+| `SANTA_AUTH_CLEANUP_INTERVAL_SECONDS` | `3600` | Период фоновой чистки истёкших `auth_sessions` |
+| `SANTA_BACKGROUND_ENABLED` | `true` | Фоновая сверка платежей, фиксация и розыгрыш |
+| `SANTA_BACKGROUND_INTERVAL_SECONDS` | `15` | Период фоновой проверки дат, сверки платежей и отмены подписок |
 | `SANTA_LOG_LEVEL` | `INFO` | Уровень JSON-логов |
 | `SANTA_TEST_DATABASE_URL` | `postgresql+asyncpg://santa:santa@localhost:5440/santa_test` | База для pytest (хост) |
 | `SANTA_DEMO_API_URL` | `http://localhost:8300/api/v1` | Адрес API для `python -m santa.demo` |
@@ -151,18 +162,18 @@ Backend — модульный монолит. Доменная логика ж�
 ## Безопасность и деплой
 
 - Периметр: наружу в prod смотрит только Caddy (80/443); Postgres, Redis, backend и frontend не публикуют порты на хост. В dev-compose порты привязаны к `127.0.0.1`, сервис `seed` включён только профилем `dev`.
-- Прод-валидация `Settings`: при `SANTA_ENV=prod` обязательны `SANTA_COOKIE_SECURE=true`, `SANTA_HSTS=true`, непустые `SANTA_CORS_ORIGINS`, `SANTA_TRUSTED_PROXIES`, `SANTA_MCP_ALLOWED_HOSTS`, `SANTA_MCP_SCOPES`, `SANTA_REDIS_URL`, `SANTA_CONTACT_SENDER_URL`, секрет вебхука не короче 32 символов и пароль БД не `santa`; `SANTA_DOCS_ENABLED=true` запрещён, `SANTA_PAYMENT_PROVIDER=mock` запрещён. Ошибка валидации останавливает старт.
+- Прод-валидация `Settings`: при `SANTA_ENV=prod` обязательны `SANTA_COOKIE_SECURE=true`, `SANTA_HSTS=true`, непустые `SANTA_CORS_ORIGINS`, `SANTA_TRUSTED_PROXIES`, `SANTA_MCP_ALLOWED_HOSTS`, `SANTA_MCP_SCOPES`, `SANTA_REDIS_URL`, `CMS_API`, `CMS_ID`, `CMS_API_KEY`, `SANTA_CMS_TOKEN_KEY`, `SANTA_PAYMENT_RETURN_URL` и пароль БД не `santa`; `SANTA_DOCS_ENABLED=true` запрещён. Ошибка валидации останавливает старт.
 - Заголовки: backend отдаёт CSP `default-src 'none'; frame-ancestors 'none'` (кроме документации в dev при `SANTA_DOCS_ENABLED=true`), HSTS при `SANTA_HSTS=true`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`; frontend в production добавляет CSP и HSTS, в dev HSTS не отдаёт.
 - MCP: `/mcp` закрыт Bearer-токенами со scopes, поддерживает ротацию через `SANTA_MCP_TOKEN_PREVIOUS`, проверяет `Host` по `SANTA_MCP_ALLOWED_HOSTS`, лимитирует вызовы по токену и пишет в аудит только префикс токена.
-- Вебхук платежей: HMAC-SHA256 проверяется до разбора JSON, тело ограничено `SANTA_MAX_BODY_BYTES`, запросы лимитируются по адресу; повтор события не создаёт эффектов повторно.
+- CMS: вызовы только server-to-server, `X-Api-Key` и visitor-токен не попадают в браузер, логи и аудит; visitor-токен шифруется Fernet; вход/донат ограничены rate limit, мутации с cookie — CSRF; неоплаченный платёж истекает по `SANTA_PAYMENT_TTL_SECONDS`.
 - WebSocket: проверка Origin по `SANTA_CORS_ORIGINS`, лимиты соединений на адрес и всего, размера и частоты сообщений.
-- Секреты: только в `.env`/окружении, `.env` с правами 600 не попадает в git и образ; `.env.example` без боевых значений. В CI — ruff, mypy, pytest с порогами покрытия (общий 85%, `modules/payments` и `modules/accounts` 90%), Playwright и `pip-audit`.
+- Секреты: только в `.env`/окружении, `.env` с правами 600 не попадает в git и образ; `.env.example` без боевых значений, значения `CMS_API_KEY` и `SANTA_CMS_TOKEN_KEY` не печатаются. В CI — ruff, mypy, pytest с порогами покрытия (общий 85%, `modules/payments` и `modules/accounts` 90%), Playwright и `pip-audit`.
 
 ## Frontend
 
 Next.js 16 (App Router) + React 19 + TypeScript strict + TanStack Query 5 + Tailwind CSS 4. shadcn-примитивы на Radix (диалог, вкладки) используются только во внутренних экранах, на главной — нативные `<dialog>` и серверные компоненты. Структура FSD: `src/app` (роуты и провайдеры), `src/widgets` (главная, оболочка кабинета, лента, лидеры, ЛК), `src/features` (вход, донат, админка), `src/entities` (пользователь, статистика, лидерборд, лента, донаты), `src/shared` (API-клиент, WebSocket, UI, утилиты).
 
-Поток данных: серверные компоненты страниц читают `/stats`, `/leaderboard`, `/feed` и `/me` (по cookie `santa_session`) напрямую из `BACKEND_URL`. На главной серверный лендинг сам рисует все карточки и кладёт начальные данные в JSON-скрипт; после `load` (по idle через ~5 с или по первому взаимодействию) подгружается отдельный чанк `widgets/home-landing/model/live-runtime.tsx` с TanStack Query, WebSocket-провайдером и диалогом доната, который подменяет слоты `data-live-slot` и открывает чекаут по требованию. Внутренние экраны получают провайдеры из `(app)/layout` и `/enter`. WebSocket-провайдер (`NEXT_PUBLIC_WS_URL`, по умолчанию `ws://localhost:8300/api/v1/ws`) обновляет кеш сообщениями `hello`/`online`/`stats`/`leaderboard`/`feed`/`atmosphere_level` и переподключается с backoff. Пока сокет не подключён, запросы опрашиваются по `refetchInterval` (15–20 с). Событие `atmosphere_level` показывает глобальный баннер (aria-live).
+Поток данных: серверные компоненты страниц читают `/stats`, `/leaderboard`, `/feed` и `/me` (по cookie `santa_session`) напрямую из `BACKEND_URL`. Вход и регистрация — формы email+пароль (регистрация добавляет ник) через API Santa; ввод кода и dev-код удалены. Донат выбирает номинал, отправляет `POST /donations` с `Idempotency-Key` и переходит по `redirect_url` CMS; возврат на `/me?payment=<id>` опрашивает `GET /payments/{public_id}/status` каждые 2,5 с (до 60 с) до терминального статуса. На главной серверный лендинг сам рисует все карточки и кладёт начальные данные в JSON-скрипт; после `load` (по idle через ~5 с или по первому взаимодействию) подгружается отдельный чанк `widgets/home-landing/model/live-runtime.tsx` с TanStack Query, WebSocket-провайдером и диалогом доната, который подменяет слоты `data-live-slot` и открывает чекаут по требованию. Внутренние экраны получают провайдеры из `(app)/layout` и `/enter`. WebSocket-провайдер (`NEXT_PUBLIC_WS_URL`, по умолчанию `ws://localhost:8300/api/v1/ws`) обновляет кеш сообщениями `hello`/`online`/`stats`/`leaderboard`/`feed`/`atmosphere_level` и переподключается с backoff. Пока сокет не подключён, запросы опрашиваются по `refetchInterval` (15–20 с). Событие `atmosphere_level` показывает глобальный баннер (aria-live). Браузер не обращается к CMS напрямую.
 
 Браузер ходит на тот же origin: `/api/v1/*` обрабатывает Route Handler `src/app/api/v1/[...path]/route.ts`, который проксирует запрос в `BACKEND_URL` и пробрасывает `cookie`, `set-cookie` и `X-CSRF-Token`. Поэтому `BACKEND_URL` задаётся в рантайме, а не на этапе сборки; в compose это `http://backend:8000` (внутренний порт backend-контейнера). Cookie сессии httpOnly, CSRF-токен читается из cookie `santa_csrf`; для мутаций клиент добавляет заголовок.
 

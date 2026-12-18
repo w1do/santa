@@ -5,14 +5,14 @@ import { fileURLToPath } from "node:url";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "tests", "fixtures");
 const port = Number(process.env.MOCK_API_PORT ?? 8300);
+const frontendUrl = (process.env.MOCK_FRONTEND_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 const readJson = (name) => JSON.parse(readFileSync(join(fixtures, name), "utf8"));
 
 const state = {
   me: readJson(process.env.MOCK_ME ?? "me.json"),
+  accounts: new Map([["snowfox@example.com", { password: "snowfox-pass", user: readJson("me.json") }]]),
   payments: new Map(),
   nextPayment: 1,
-  pendingContact: null,
-  pendingUser: null,
 };
 
 function json(response, status, payload) {
@@ -54,35 +54,54 @@ const server = createServer(async (request, response) => {
     if (path === "/admin/config") return json(response, 200, readJson("admin-config.json"));
     if (path === "/admin/payouts") return json(response, 200, readJson("admin-payouts.json"));
     if (path === "/admin/audit") return json(response, 200, readJson("admin-audit.json"));
+
+    const statusMatch = path.match(/^\/payments\/([^/]+)\/status$/);
+
+    if (statusMatch) {
+      const payment = state.payments.get(decodeURIComponent(statusMatch[1]));
+
+      if (!payment) return error(response, 404, "not_found", "Платёж не найден");
+
+      return json(response, 200, {
+        payment_id: payment.public_id,
+        status: payment.status,
+        amount_minor: payment.amount_minor,
+      });
+    }
   }
 
-  if (method === "POST" && path === "/donations") {
+  if (method === "POST" && path === "/auth/register") {
     const body = await readBody(request);
+    const nickname = String(body.nickname ?? "").trim();
+    const email = String(body.email ?? "").trim().toLowerCase();
+    const password = String(body.password ?? "");
 
-    if ("outcome" in body) return error(response, 422, "validation_failed", "Некорректные данные запроса");
-
-    const id = `pay_${state.nextPayment++}`;
-    state.payments.set(id, { ...body, status: "pending" });
-    return json(response, 201, { payment_id: id, status: "pending", amount_minor: body.amount_minor });
-  }
-
-  if (method === "POST" && path === "/payments/webhook") {
-    const body = await readBody(request);
-    const payment = state.payments.get(body.payment_id);
-
-    if (!payment) return error(response, 404, "not_found", "Платёж не найден");
-
-    if (payment.status !== "pending") return json(response, 200, { payment_id: body.payment_id, status: payment.status === "succeeded" ? "paid" : "failed" });
-
-    if (body.status === "succeeded") {
-      payment.status = "succeeded";
-      state.me.totals.donated_minor += payment.amount_minor;
-      state.me.totals.gifts_sent += 1;
-      return json(response, 200, { payment_id: body.payment_id, status: "paid" });
+    if (!nickname || !email || password.length < 8) {
+      return error(response, 422, "validation_failed", "Проверьте заполненные поля");
     }
 
-    payment.status = "failed";
-    return json(response, 200, { payment_id: body.payment_id, status: "failed" });
+    if (state.accounts.has(email)) {
+      return error(response, 409, "email_taken", "Этот email уже участвует в игре");
+    }
+
+    const user = { ...readJson("me.json"), id: 900, public_id: "900", nickname };
+    state.accounts.set(email, { password, user });
+    state.me = user;
+    return json(response, 201, { user });
+  }
+
+  if (method === "POST" && path === "/auth/login") {
+    const body = await readBody(request);
+    const email = String(body.email ?? "").trim().toLowerCase();
+    const password = String(body.password ?? "");
+    const account = state.accounts.get(email);
+
+    if (!account || account.password !== password) {
+      return error(response, 401, "invalid_credentials", "Неверный email или пароль");
+    }
+
+    state.me = account.user;
+    return json(response, 200, { user: state.me });
   }
 
   if (method === "POST" && path === "/auth/logout") {
@@ -91,36 +110,36 @@ const server = createServer(async (request, response) => {
     return response.end();
   }
 
-  if (method === "POST" && path === "/auth/register") {
-    const body = await readBody(request);
-    const user = { ...readJson("me.json"), nickname: body.nickname || "SnowFox", id: 482 };
-    state.pendingContact = body.email ?? body.phone ?? null;
-    state.pendingUser = user;
-    return json(response, 201, { status: "code_sent" });
-  }
+  if (method === "POST" && path === "/donations") {
+    const idempotencyKey = request.headers["idempotency-key"];
 
-  if (method === "POST" && path === "/auth/login") {
-    const body = await readBody(request);
-    state.pendingContact = body.email ?? body.phone ?? null;
-    state.pendingUser = readJson("me.json");
-    return json(response, 200, { status: "code_sent" });
-  }
+    if (!idempotencyKey) return error(response, 422, "validation_failed", "Нужен заголовок Idempotency-Key");
 
-  if (method === "POST" && path === "/auth/verify") {
     const body = await readBody(request);
 
-    if (!state.pendingContact || body.contact !== state.pendingContact || body.code !== "123456") {
-      return error(response, 400, "invalid_code", "Неверный или просроченный код");
-    }
+    if ("outcome" in body) return error(response, 422, "validation_failed", "Некорректные данные запроса");
 
-    state.me = state.pendingUser;
-    state.pendingContact = null;
-    state.pendingUser = null;
-    response.writeHead(200, {
-      "Content-Type": "application/json; charset=utf-8",
-      "Set-Cookie": ["santa_session=mock; Path=/; HttpOnly; SameSite=Lax", "santa_csrf=mock-csrf; Path=/; SameSite=Lax"],
+    const id = `pay_${state.nextPayment++}`;
+    const payment = { public_id: id, status: "pending", amount_minor: Number(body.amount_minor ?? 0), message: String(body.message ?? "") };
+    state.payments.set(id, payment);
+
+    setTimeout(() => {
+      if (payment.status !== "pending") return;
+
+      payment.status = "succeeded";
+
+      if (state.me) {
+        state.me.totals.donated_minor += payment.amount_minor;
+        state.me.totals.gifts_sent += 1;
+      }
+    }, 2_000).unref();
+
+    return json(response, 201, {
+      payment_id: id,
+      status: "pending",
+      amount_minor: payment.amount_minor,
+      redirect_url: `${frontendUrl}/me?payment=${encodeURIComponent(id)}`,
     });
-    return response.end(JSON.stringify({ user: state.me }));
   }
 
   if (method === "PUT" && path === "/admin/config") {

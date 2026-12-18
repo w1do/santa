@@ -50,7 +50,7 @@ async def test_feed_pagination_and_public_access(client: httpx.AsyncClient) -> N
     donor = await register(client, "Pager", "pager@example.com")
     await register(client, "PagerFriend", "pagerfriend@example.com")
     for index in range(3):
-        await donate(client, donor["session_token"], 1000 + index, f"Сообщение {index}")
+        await donate(client, donor["session_token"], 1000 + index * 100, f"Сообщение {index}")
     first = await client.get("/api/v1/feed", params={"limit": 2})
     assert first.status_code == 200
     first_body = first.json()

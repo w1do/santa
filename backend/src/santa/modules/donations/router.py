@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Header, Query
 
 from santa.api.deps import CurrentUser, SessionDep, enforce_rate_limit
 from santa.core.app import AppContext
@@ -15,6 +15,11 @@ def build_router(service: DonationService, ctx: AppContext) -> APIRouter:
         payload: DonationCreateRequest,
         user: CurrentUser,
         session: SessionDep,
+        idempotency_key: str | None = Header(
+            default=None,
+            alias="Idempotency-Key",
+            description="Ключ идемпотентности запроса, до 128 символов",
+        ),
     ) -> DonationCreatedView:
         await enforce_rate_limit(
             ctx,
@@ -22,7 +27,14 @@ def build_router(service: DonationService, ctx: AppContext) -> APIRouter:
             ctx.settings.rate_limit_donations_per_hour,
             3600.0,
         )
-        return await service.create(session, user, payload.amount_minor, payload.message)
+        return await service.create(
+            session,
+            user,
+            payload.amount_minor,
+            payload.message,
+            idempotency_key,
+            payload.return_url,
+        )
 
     @router.get("/me/donations", response_model=DonationPage)
     async def my_donations(

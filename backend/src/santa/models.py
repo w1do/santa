@@ -14,6 +14,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -31,21 +32,20 @@ class User(Base):
     public_id: Mapped[str] = mapped_column(String(32), nullable=False)
     nickname: Mapped[str] = mapped_column(String(50), nullable=False)
     email: Mapped[str | None] = mapped_column(String(255))
-    phone: Mapped[str | None] = mapped_column(String(20))
+    cms_user_id: Mapped[str | None] = mapped_column(String(64))
     avatar_seed: Mapped[str] = mapped_column(String(16), nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_blocked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     block_reason: Mapped[str | None] = mapped_column(String(255))
     personal_points: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     personal_level: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    contact_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     __table_args__ = (
         Index("ux_users_public_id", "public_id", unique=True),
         Index("ux_users_email_lower", func.lower(email), unique=True),
-        Index("ux_users_phone_lower", func.lower(phone), unique=True),
         Index("ux_users_nickname_lower", func.lower(nickname), unique=True),
+        Index("ux_users_cms_user_id", "cms_user_id", unique=True),
     )
 
 
@@ -56,20 +56,9 @@ class AuthSession(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     csrf_token: Mapped[str] = mapped_column(String(64), nullable=False)
+    cms_token_encrypted: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-
-
-class AuthChallenge(Base):
-    __tablename__ = "auth_challenges"
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    contact: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
-    code_hash: Mapped[str] = mapped_column(String(128), nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class Payment(Base):
@@ -80,11 +69,20 @@ class Payment(Base):
     amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False, default="")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
-    provider_event_id: Mapped[str | None] = mapped_column(String(128), unique=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
+    plan_code: Mapped[str | None] = mapped_column(String(64))
+    cms_subscription_id: Mapped[str | None] = mapped_column(String(64))
+    cms_payment_id: Mapped[str | None] = mapped_column(String(128), unique=True)
+    redirect_url: Mapped[str | None] = mapped_column(String(2048))
+    cms_cancel_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cms_canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    __table_args__ = (CheckConstraint("status IN ('pending', 'paid', 'failed')", name="status"),)
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'paid', 'failed', 'expired')", name="status"),
+        UniqueConstraint("user_id", "idempotency_key", name="uq_payments_user_idempotency_key"),
+    )
 
 
 class Donation(Base):

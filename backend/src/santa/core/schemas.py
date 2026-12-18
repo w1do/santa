@@ -213,6 +213,7 @@ class DonationCreatedView(BaseModel):
     payment_id: str = Field(description="ID платежа для подтверждения")
     status: str = Field(description="Статус платежа")
     amount_minor: int = Field(description="Сумма в копейках")
+    redirect_url: str | None = Field(description="Адрес страницы оплаты CMS")
 
 
 class GiftConfirmView(BaseModel):
@@ -233,3 +234,14 @@ class DonationConfirmView(BaseModel):
     donation: DonationItem = Field(description="Донат")
     gift: GiftConfirmView = Field(description="Подарок")
     atmosphere: AtmosphereConfirmView = Field(description="Изменение атмосферы")
+
+
+class PaymentStatusView(BaseModel):
+    payment_id: str = Field(description="ID платежа")
+    status: str = Field(description="Статус платежа: pending, paid, failed или expired")
+    amount_minor: int = Field(description="Сумма в копейках")
+    redirect_url: str | None = Field(description="Адрес страницы оплаты CMS")
+    confirmed_at: datetime | None = Field(description="Время подтверждения платежа")
+    donation: DonationItem | None = Field(description="Донат по успешному платежу")
+    gift: GiftConfirmView | None = Field(description="Подарок по успешному платежу")
+    atmosphere: AtmosphereConfirmView | None = Field(description="Изменение атмосферы по успешному платежу")

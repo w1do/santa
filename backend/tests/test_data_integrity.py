@@ -15,12 +15,12 @@ def make_user(nickname: str = "Integrity") -> User:
         public_id=f"Santa #{uuid4().hex[:8]}",
         nickname=nickname,
         email=f"{uuid4().hex[:8]}@example.com",
+        cms_user_id=uuid4().hex,
         avatar_seed="seed",
         is_admin=False,
         is_blocked=False,
         personal_points=0.0,
         personal_level=1,
-        contact_verified_at=utcnow(),
         created_at=utcnow(),
     )
 

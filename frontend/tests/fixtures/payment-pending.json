@@ -1,0 +1,5 @@
+{
+  "payment_id": "pay_1",
+  "status": "pending",
+  "amount_minor": 50000
+}

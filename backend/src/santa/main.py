@@ -22,7 +22,11 @@ from santa.core.middleware import (
 )
 from santa.core.module import load_modules
 from santa.core.ratelimit import create_rate_limiter
+from santa.core.session_cache import CmsSessionCache
 from santa.mcp_server import build_mcp_server
+from santa.modules.cms.client import build_cms_client
+from santa.modules.cms.crypto import build_token_cipher
+from santa.modules.cms.fake import FakeCmsClient, build_fake_pay_router
 from santa.settings import Settings
 
 logger = structlog.get_logger("santa.main")
@@ -50,6 +54,9 @@ def build_context(settings: Settings) -> tuple[AppContext, AsyncEngine]:
             max_per_ip=settings.ws_connections_per_ip,
         ),
         rate_limiter=create_rate_limiter(settings),
+        cms=build_cms_client(settings),
+        token_cipher=build_token_cipher(settings),
+        cms_session_cache=CmsSessionCache(settings.cms_session_cache_seconds),
     )
     return ctx, engine
 
@@ -104,6 +111,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for spec in specs:
         if spec.router is not None:
             app.include_router(spec.router, prefix="/api/v1")
+    if isinstance(ctx.cms, FakeCmsClient):
+        app.include_router(build_fake_pay_router(ctx.cms), prefix="/api/v1")
 
     @app.get("/health", tags=["health"])
     async def health() -> dict[str, str]:
@@ -128,7 +137,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=resolved.cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
+        allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "Idempotency-Key"],
     )
     app.add_middleware(RateLimitMiddleware, settings=resolved, rate_limiter=ctx.rate_limiter)
     app.add_middleware(BodyLimitMiddleware, max_body_bytes=resolved.max_body_bytes)

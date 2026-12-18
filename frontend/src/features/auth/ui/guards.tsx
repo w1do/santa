@@ -50,7 +50,8 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isPending && user === null) {
-      router.replace(`/enter?next=${encodeURIComponent(pathname)}`);
+      const nextPath = `${pathname}${window.location.search}`;
+      router.replace(`/enter?next=${encodeURIComponent(nextPath)}`);
     }
   }, [user, isPending, router, pathname]);
 
@@ -86,7 +87,8 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!isPending && user === null) {
-      router.replace(`/enter?next=${encodeURIComponent(pathname)}`);
+      const nextPath = `${pathname}${window.location.search}`;
+      router.replace(`/enter?next=${encodeURIComponent(nextPath)}`);
     }
   }, [user, isPending, router, pathname]);
 

@@ -124,11 +124,6 @@ class RateLimitMiddleware:
         if method == "GET" and path in ("/api/v1/feed", "/api/v1/stats", "/api/v1/leaderboard"):
             bucket = "public"
             limit = self.settings.rate_limit_public_per_minute
-        elif method == "POST" and (
-            path == "/api/v1/payments/webhook" or path.startswith("/api/v1/payments/dev/mock-webhook/")
-        ):
-            bucket = "webhook"
-            limit = self.settings.rate_limit_webhook_per_minute
         if bucket is not None:
             request = Request(scope)
             address = client_key(request, self.settings.trusted_proxies)

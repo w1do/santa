@@ -13,7 +13,7 @@ from santa.modules.donations.service import DonationService
 def register_tools(mcp: FastMCP, ctx: AppContext, service: DonationService) -> None:
     tool = register_tool(mcp, ctx)
 
-    @tool("donations_create", "Создаёт платёж на донат; донат и подарок появятся после вебхука провайдера.")
+    @tool("donations_create", "Создаёт платёж на донат в CMS; донат и подарок появятся после подтверждённой оплаты.")
     async def donations_create(
         contact: Annotated[str, Field(description="Email, телефон, ник или публичный ID дарителя")],
         amount_minor: Annotated[int, Field(description="Сумма доната в копейках, целое число", gt=0)],
