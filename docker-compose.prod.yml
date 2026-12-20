@@ -20,6 +20,8 @@ x-backend-env: &backend-env
   SANTA_TRUSTED_PROXIES: "${SANTA_TRUSTED_PROXIES:-172.28.0.0/16}"
   # Prod: обязательный список доменов MCP для проверки Host.
   SANTA_MCP_ALLOWED_HOSTS: "${SANTA_MCP_ALLOWED_HOSTS:?SANTA_MCP_ALLOWED_HOSTS не задан}"
+  # Prod: обязательные разрешённые MCP scopes через запятую.
+  SANTA_MCP_SCOPES: "${SANTA_MCP_SCOPES:?SANTA_MCP_SCOPES не задан}"
   # Prod: общий rate limiter обязателен, Redis доступен только во внутренней сети (без ports).
   SANTA_REDIS_URL: "redis://redis:6379/0"
   SANTA_DOCS_ENABLED: "false"
@@ -38,6 +40,18 @@ x-backend-env: &backend-env
   SANTA_BACKGROUND_ENABLED: ${SANTA_BACKGROUND_ENABLED:-true}
   SANTA_BACKGROUND_INTERVAL_SECONDS: ${SANTA_BACKGROUND_INTERVAL_SECONDS:-15}
   SANTA_LOG_LEVEL: ${SANTA_LOG_LEVEL:-INFO}
+  SANTA_BACKUP_ENABLED: ${SANTA_BACKUP_ENABLED:-true}
+  SANTA_BACKUP_DIR: ${SANTA_BACKUP_DIR:-/backups}
+  SANTA_BACKUP_KEY: "${SANTA_BACKUP_KEY:?SANTA_BACKUP_KEY не задан}"
+  SANTA_BACKUP_KEEP_DAILY: ${SANTA_BACKUP_KEEP_DAILY:-7}
+  SANTA_BACKUP_KEEP_WEEKLY: ${SANTA_BACKUP_KEEP_WEEKLY:-4}
+  SANTA_BACKUP_KEEP_MONTHLY: ${SANTA_BACKUP_KEEP_MONTHLY:-12}
+  SANTA_BACKUP_SCHEDULE: ${SANTA_BACKUP_SCHEDULE:-03:30}
+  SANTA_BACKUP_S3_ENDPOINT: ${SANTA_BACKUP_S3_ENDPOINT:-}
+  SANTA_BACKUP_S3_BUCKET: ${SANTA_BACKUP_S3_BUCKET:-}
+  SANTA_BACKUP_S3_ACCESS_KEY: ${SANTA_BACKUP_S3_ACCESS_KEY:-}
+  SANTA_BACKUP_S3_SECRET_KEY: ${SANTA_BACKUP_S3_SECRET_KEY:-}
+  SANTA_BACKUP_S3_REGION: ${SANTA_BACKUP_S3_REGION:-us-east-1}
 
 x-backend: &backend
   image: santa-backend:prod
@@ -101,6 +115,8 @@ services:
     command: ["uvicorn", "santa.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
     expose:
       - "8000"
+    volumes:
+      - santa_backups:/backups
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -111,6 +127,24 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
+  backup:
+    <<: *backend
+    command: ["python", "-m", "santa.backup", "daemon"]
+    volumes:
+      - santa_backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "santa.backup", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
       start_period: 15s
     restart: unless-stopped
 
@@ -125,7 +159,7 @@ services:
         NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL не задан}"
         NEXT_PUBLIC_WS_URL: "${NEXT_PUBLIC_WS_URL:?NEXT_PUBLIC_WS_URL не задан}"
     environment:
-      BACKEND_URL: "http://backend:8000"
+      BACKEND_URL: "${BACKEND_URL:-http://backend:8000}"
       # Prod: публичный адрес обязателен и в рантайме frontend.
       NEXT_PUBLIC_SITE_URL: "${NEXT_PUBLIC_SITE_URL:?NEXT_PUBLIC_SITE_URL не задан}"
       NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL не задан}"
@@ -181,5 +215,6 @@ networks:
 volumes:
   santa_pgdata:
   santa_redisdata:
+  santa_backups:
   santa_caddy_data:
   santa_caddy_config:

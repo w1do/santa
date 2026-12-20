@@ -48,6 +48,8 @@ jobs:
         run: uv run ruff format --check .
       - name: Типы
         run: uv run mypy --strict src
+      - name: Клиент PostgreSQL для тестов бэкапа
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client-16
       - name: Тесты
         run: |
           uv run pytest -q
@@ -85,6 +87,70 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: UI-тесты
         run: pnpm test:ui
+
+  prod-config:
+    name: "Prod: compose и Settings"
+    runs-on: ubuntu-latest
+    env:
+      SANTA_ENV: prod
+      SANTA_DATABASE_URL: postgresql+asyncpg://santa:ci-db-password@postgres:5432/santa
+      SANTA_MCP_TOKEN: ci-mcp-token-0123456789
+      SANTA_CORS_ORIGINS: https://santa.example
+      SANTA_TRUSTED_PROXIES: 172.28.0.0/16
+      SANTA_MCP_ALLOWED_HOSTS: santa.example
+      SANTA_MCP_SCOPES: content.read,payments.write
+      SANTA_REDIS_URL: redis://redis:6379/0
+      SANTA_COOKIE_SECURE: "true"
+      SANTA_HSTS: "true"
+      SANTA_DOCS_ENABLED: "false"
+      SANTA_CMS_FAKE: "false"
+      CMS_API: https://cms.example
+      CMS_ID: santa
+      CMS_API_KEY: ci-cms-key
+      SANTA_CMS_TOKEN_KEY: ci-cms-token-key-0123456789abcd
+      SANTA_PAYMENT_RETURN_URL: https://santa.example/donate/return
+      SANTA_BACKUP_KEY: ci-backup-key-0123456789abcdefghijklmnop
+      POSTGRES_USER: santa
+      POSTGRES_PASSWORD: ci-db-password
+      POSTGRES_DB: santa
+      NEXT_PUBLIC_SITE_URL: https://santa.example
+      NEXT_PUBLIC_API_URL: https://santa.example/api/v1
+      NEXT_PUBLIC_WS_URL: wss://santa.example/api/v1/ws
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Конфигурация prod-compose
+        run: docker compose -f docker-compose.prod.yml config --quiet
+      - name: Конфигурация Dokploy-compose
+        run: docker compose -f docker-compose.dokploy.yml config --quiet
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Установить зависимости backend
+        run: uv sync --frozen
+        working-directory: backend
+      - name: Settings стартует в prod с окружением compose
+        working-directory: backend
+        run: |
+          docker compose -f ../docker-compose.prod.yml config --format json > /tmp/santa-compose.json
+          docker compose -f ../docker-compose.dokploy.yml config --format json > /tmp/santa-dokploy.json
+          uv run python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          from santa.settings import Settings
+
+          for compose_file in ("/tmp/santa-compose.json", "/tmp/santa-dokploy.json"):
+              for key in list(os.environ):
+                  if key.startswith("SANTA_") or key.startswith("NEXT_PUBLIC_") or key == "BACKEND_URL":
+                      del os.environ[key]
+                  elif key in {"CMS_API", "CMS_ID", "CMS_API_KEY"}:
+                      del os.environ[key]
+              environment = json.loads(Path(compose_file).read_text())["services"]["backend"]["environment"]
+              os.environ.update({key: str(value) for key, value in environment.items() if value is not None})
+              Settings(_env_file=None)
+          PY
 
   pip-audit:
     name: "Backend: pip-audit"
