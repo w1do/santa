@@ -27,12 +27,15 @@
 | Все донаты | `admin` | `modules/admin/{service,router,tools}.py` | `GET /admin/donations` | `admin_donations_list` |
 | Конфиг дат и фонда | `admin` | `modules/admin/{service,router,tools}.py`, `core/config.py` | `GET /admin/config`, `PUT /admin/config` | `admin_config_show`, `admin_config_update` |
 | Аудит | `audit` | `modules/audit/{service,router,tools}.py` | `GET /admin/audit` | `audit_list` |
+| Резервное копирование и восстановление БД | `backup` | `backup/{service,manifest,crypto,storage,rotation,schedule,cli}.py` | CLI `python -m santa.backup` | `backup_create`, `backup_list`, `backup_restore` |
 | WebSocket | `realtime` | `modules/realtime/{router,module,tools}.py`, `core/hub.py` | `WS /ws` | `realtime_status` |
 | Фоновая сверка платежей, фиксация и розыгрыш | `payments`, `leaderboard`, `prizes` | задачи в `modules/*/module.py`, запуск в `main.py` | — | — |
+| Проверка готовности `/ready` | ядро | `main.py` (Postgres, Redis) | `GET /ready` | — |
+| Логирование по `SANTA_LOG_LEVEL` | ядро | `core/logs.py` | — | — |
 | Ошибки и коды | ядро | `core/errors.py` | — | — |
 | Аутентификация и CSRF | ядро | `api/deps.py`, `core/security.py`, `modules/accounts/router.py` | — | — |
 | CSP/HSTS, лимит тела, rate limit | ядро | `core/middleware.py`, `core/ratelimit.py`, `api/deps.py` | — | — |
-| MCP scopes, ротация и Host | ядро | `core/scopes.py`, `core/mcp.py`, `core/middleware.py` | `/mcp` | — |
+| MCP scopes (включая `backup.manage`), ротация и Host | ядро | `core/scopes.py`, `core/mcp.py`, `core/middleware.py` | `/mcp` | — |
 | Очистка истёкших auth-записей | `accounts` | `modules/accounts/{module,service}.py` | — | — |
 | Миграции | — | `backend/alembic/versions/` | — | — |
 | Сид-демо | — | `seed.py` | — | — |
@@ -45,6 +48,7 @@
 - Сид: `python -m santa.seed`.
 - Демо: `python -m santa.demo` или `make demo`.
 - Миграции: `alembic -c alembic.ini upgrade head` (сервис `migrate` в compose).
+- Резервное копирование: `python -m santa.backup create|list|restore|verify|rotate|daemon|health`; сервис `backup` в `docker-compose.prod.yml`, том `santa_backups`.
 - CMS-клиент: `backend/src/santa/modules/cms/` (`client.py`, `crypto.py`, `mapping.py`; `CmsClient`, `HttpCmsClient`, `NullCmsClient`; `FakeCmsClient` в `backend/tests/fakes.py`); вызовы только server-to-server с `X-Api-Key` и visitor Bearer.
 - Платежи: `POST /api/v1/donations` (необязательный `Idempotency-Key`, `return_url?`) → `POST /api/v1/pay/subscriptions`, статус — `GET /api/v1/payments/{public_id}/status` и фоновая сверка `GET /api/v1/pay/subscriptions`.
 - Проверка покрытия: `backend/scripts/check_coverage.py` (пороги из `[tool.santa.coverage]` в `pyproject.toml`).
@@ -70,6 +74,10 @@
 | Rate limit, доверенные прокси, Redis, docs | `tests/test_ratelimit.py` |
 | Параллельные донаты, целостность, N+1 | `tests/test_parallel_donations.py`, `tests/test_data_integrity.py`, `tests/test_query_count.py` |
 | Миграции Alembic | `tests/test_migrations.py` |
+| Шифрование, манифест, ротация, S3, CLI и планировщик бэкапов | `tests/test_backup.py` |
+| Бэкап на живом PostgreSQL: create, verify, restore во временную БД, сверка строк | `tests/test_backup_integration.py` |
+| `/ready`: Postgres, Redis, 503 `not_ready`, пропуск Redis без настройки | `tests/test_ready.py` |
+| Логи structlog и уровень из `SANTA_LOG_LEVEL` | `tests/test_logs.py` |
 | Точки входа и отказ сида в prod | `tests/test_entrypoints.py` |
 | Отключение модулей | `tests/test_modules.py` |
 | Сид-демо | `tests/test_seed.py` |
@@ -88,6 +96,17 @@
 | Админка | `frontend/src/features/admin/`, `frontend/src/app/(app)/admin/page.tsx` | `/admin/users`, `/admin/donations`, `/admin/config`, `/admin/results/freeze`, `/admin/draw`, `/admin/payouts`, `/admin/audit` |
 | WebSocket и баннер уровня | `frontend/src/shared/ws/live-provider.tsx`, `frontend/src/shared/ui/level-up-banner.tsx` | WS `NEXT_PUBLIC_WS_URL` |
 | Прокси `/api/v1` с `X-Forwarded-For` | `frontend/src/app/api/v1/[...path]/route.ts`, `frontend/src/shared/api/forwarded.ts` | `BACKEND_URL` |
+| CSP с nonce на запрос | `frontend/src/proxy.ts` | заголовок `x-nonce` |
+| Заголовки безопасности и HSTS | `frontend/next.config.ts` | — |
 | UI-тесты | `frontend/tests/*.spec.ts`, моки `frontend/tests/support/api.ts`, фикстуры `frontend/tests/fixtures/` | `page.route` |
 
 Тесты frontend: `home.spec.ts`, `enter.spec.ts`, `donate.spec.ts`, `donate-return.spec.ts`, `me.spec.ts`, `feed.spec.ts`, `leaders.spec.ts`, `admin.spec.ts`, `proxy-headers.spec.ts`, `screenshots.spec.ts` и `e2e.spec.ts` (метка `@e2e`, живой стек); сценарии оплаты — редирект и возврат по статусу.
+
+## Документация
+
+- `docker-compose.dokploy.yml` — стек для Dokploy: Traefik без Caddy и `ports`, внешний Postgres, домены и пути (`/` на `frontend:3000`, `/api/v1/ws` и `/mcp` на `backend:8000`) — в [docs/deploy.md](docs/deploy.md#dokploy)
+- [docs/deploy.md](docs/deploy.md) — выкат prod-стека, первый запуск, проверка, откат
+- [docs/env.md](docs/env.md) — переменные окружения и обязательность в prod
+- [docs/sitemap.md](docs/sitemap.md) — страницы фронтенда, title, H1, индексация
+- [docs/backup.md](docs/backup.md) — резервное копирование, восстановление, ротация
+- [docs/TZ.md](docs/TZ.md) — техническое задание

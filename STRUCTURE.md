@@ -15,6 +15,7 @@ santa/
 │   ├── src/santa/
 │   │   ├── main.py                # create_app: lifespan, модули, роуты, CORS, health, /ready, монтирование /mcp
 │   │   ├── settings.py            # Settings из env (SANTA_*, CMS_*)
+│   │   ├── backup/                # pg_dump -Fc, шифрование Fernet, манифест SHA-256, локальный том и S3, ротация, планировщик, CLI
 │   │   ├── models.py              # общие ORM-модели всех модулей
 │   │   ├── mcp_server.py          # сборка FastMCP и инструмента capabilities
 │   │   ├── seed.py                # идемпотентный сид-демо
@@ -33,17 +34,18 @@ santa/
 │   │   │   ├── scopes.py          # разбор и проверка MCP-scopes
 │   │   │   ├── middleware.py      # CSP/HSTS, лимит тела, rate limit, Bearer и Host для /mcp
 │   │   │   ├── hub.py             # RealtimeHub в памяти с лимитами соединений
-│   │   │   ├── ratelimit.py       # Redis Lua / in-memory скользящее окно лимитов
+│   │   │   ├── ratelimit.py       # Redis Lua со скользящим окном, fail-open при сбое Redis, in-memory в dev
+│   │   │   ├── session_cache.py   # in-memory кэш проверки сессии CMS
 │   │   │   ├── pagination.py      # курсор
 │   │   │   ├── queries.py         # поиск пользователя по контакту/ID/нику
 │   │   │   ├── audit.py           # запись аудита из сервисов
 │   │   │   ├── db.py              # Base, naming convention, engine, session factory
-│   │   │   ├── logs.py            # structlog JSON
+│   │   │   ├── logs.py            # structlog JSON, уровень из SANTA_LOG_LEVEL
 │   │   │   └── time.py            # UTC-хелперы
 │   │   ├── api/
 │   │   │   └── deps.py            # сессия, текущий пользователь, админ, CSRF, rate limit
 │   │   └── modules/               # каждый модуль: module.py + service/router/tools/schemas
-│   │       ├── cms/               # CmsClient/HttpCmsClient/NullCmsClient, CmsTokenCipher, маппинг ошибок
+│   │       ├── cms/               # CmsClient/HttpCmsClient/NullCmsClient, fake CMS, CmsTokenCipher, маппинг ошибок
 │   │       ├── accounts/          # регистрация и вход через CMS, локальный профиль, сессии, /me
 │   │       ├── payments/          # планы-номиналы CMS, подписка, статус опросом, фоновая сверка и отмена
 │   │       ├── donations/         # донаты, жеребьёвка, история, полученные подарки
@@ -58,8 +60,16 @@ santa/
 │       ├── conftest.py            # alembic upgrade head на тест, приложение с lifespan, клиент, FakeCmsClient
 │       ├── fakes.py               # FakeCmsClient для тестов без сети
 │       ├── support.py             # регистрация/вход через CMS, донат, статус, конфиг, админ
+│       ├── test_backup.py         # шифрование, манифест, ротация, S3, CLI, планировщик, MCP backup_*
+│       ├── test_backup_integration.py  # create/verify/restore на живом PostgreSQL
+│       ├── test_ready.py          # /ready: Postgres, Redis, 503 not_ready
+│       ├── test_logs.py           # structlog и SANTA_LOG_LEVEL
 │       └── test_*.py              # сценарии spec.md, MCP, WS, CMS, безопасность, миграции, сид
 ├── docs/TZ.md                     # техническое задание (пишет docs-воркер)
+├── docs/backup.md                 # настройка бэкапов, ключ, S3, восстановление, ротация, RPO/RTO
+├── docs/deploy.md                 # выкат prod-стека, первый запуск, проверка, откат
+├── docs/env.md                    # переменные окружения и обязательность в prod
+├── docs/sitemap.md                # страницы фронтенда, title, H1, индексация
 ├── deploy/Caddyfile               # TLS-прокси prod-стека
 ├── frontend/                      # Next.js (пишет frontend-воркер)
 ├── openspec/                      # спецификация изменений
@@ -67,8 +77,9 @@ santa/
 ├── scripts/check-env-perms.sh     # проверка прав 600 у .env
 ├── .github/workflows/ci.yml       # backend, frontend, lighthouse, e2e
 ├── docker-compose.yml             # dev-стек: postgres, redis, migrate, seed (профиль dev), backend, frontend
-├── docker-compose.prod.yml        # prod-стек: Caddy 80/443, сервисы только expose, без seed
-├── Makefile                       # env, up, down, logs, smoke, test, lint, seed, demo
+├── docker-compose.prod.yml        # prod-стек: Caddy 80/443, сервисы только expose, без seed, backup с томом santa_backups
+├── docker-compose.dokploy.yml     # Dokploy: Traefik в dokploy-network, без ports и Caddy, внешний Postgres, redis, migrate, backend, backup, frontend
+├── Makefile                       # env, up, down, logs, smoke, test, lint, seed, demo, backup*
 ├── .env.example                   # пример окружения
 ├── ARCHITECTURE.md
 ├── STRUCTURE.md
@@ -84,14 +95,15 @@ santa/
 ```
 frontend/
 ├── Dockerfile                     # multi-stage, standalone, non-root, порт 3000
-├── next.config.ts                 # CSP и HSTS в production, заголовки безопасности, output: standalone
+├── next.config.ts                 # заголовки безопасности и HSTS в production, output: standalone
 ├── lighthouserc.json              # бюджеты Lighthouse (mobile)
 ├── playwright.config.ts           # проекты ui (3400, моки) и e2e (3300, живой стек)
 ├── scripts/                       # build-scene-assets.py (фон/OG), assets/reference.png, mock-api.mjs (dev-мок)
 ├── public/bg/                     # AVIF/WebP сцены главной (десктоп и мобильный кроп), og.jpg
 ├── tests/                         # Playwright-спеки, фикстуры API, support/api.ts
 └── src/
-    ├── app/                       # layout, провайдеры, страницы /, /enter (email+пароль), /me (возврат оплаты), /feed, /leaders, /admin, API-прокси с X-Forwarded-For
+    ├── proxy.ts                   # CSP с nonce на запрос, x-nonce для серверных компонентов
+    ├── app/                       # layout, провайдеры, страницы /, /enter, /me, /feed, /leaders, /admin, /donate/return, sitemap.ts, robots.ts, API-прокси с X-Forwarded-For
     ├── widgets/                   # home-landing, app-shell, atmosphere-banner, profile-cabinet, feed-view, leaders-view
     ├── features/                  # auth (email+пароль, guards), donate (номиналы, редирект, статус), admin (панели)
     ├── entities/                  # user, stats, leaderboard, feed, donation: типы, API, хуки, карточки
