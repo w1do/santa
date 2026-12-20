@@ -38,6 +38,9 @@ EXPECTED_TOOLS = {
     "admin_results_freeze",
     "admin_draw",
     "realtime_status",
+    "backup_create",
+    "backup_list",
+    "backup_restore",
 }
 
 

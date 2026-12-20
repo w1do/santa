@@ -1,4 +1,5 @@
 import ipaddress
+import re
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
@@ -7,6 +8,69 @@ from sqlalchemy.engine import make_url
 
 from santa.core.scopes import ALL_SCOPES, normalize_scopes, parse_token_entries
 from santa.modules import AVAILABLE_MODULES
+
+SCHEDULE_PATTERN = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+class BackupSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SANTA_BACKUP_", env_file=".env", extra="ignore")
+
+    enabled: bool = Field(default=False, description="Включить резервное копирование и проверку ключа в prod")
+    dir: str = Field(default="backups", description="Каталог локального тома для копий")
+    key: SecretStr | None = Field(default=None, description="Ключ шифрования копий")
+    keep_daily: int = Field(default=7, ge=1, description="Сколько последних дней хранить")
+    keep_weekly: int = Field(default=4, ge=1, description="Сколько последних недель хранить")
+    keep_monthly: int = Field(default=12, ge=1, description="Сколько последних месяцев хранить")
+    schedule: str = Field(default="03:30", description="Время ежедневной копии в UTC, HH:MM")
+    s3_endpoint: str | None = Field(default=None, description="S3-совместимый endpoint")
+    s3_bucket: str | None = Field(default=None, description="S3 bucket")
+    s3_access_key: SecretStr | None = Field(default=None, description="S3 access key")
+    s3_secret_key: SecretStr | None = Field(default=None, description="S3 secret key")
+    s3_region: str = Field(default="us-east-1", description="S3 region")
+
+    @field_validator("s3_endpoint", "s3_bucket", mode="before")
+    @classmethod
+    def clean_optional_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+    @field_validator("key", "s3_access_key", "s3_secret_key", mode="before")
+    @classmethod
+    def clean_optional_secret(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("schedule")
+    @classmethod
+    def check_schedule(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not SCHEDULE_PATTERN.match(cleaned):
+            raise ValueError("SANTA_BACKUP_SCHEDULE: ожидается время UTC в формате HH:MM")
+        return cleaned
+
+    @model_validator(mode="after")
+    def check_s3_configuration(self) -> Self:
+        fields = (self.s3_endpoint, self.s3_bucket, self.s3_access_key, self.s3_secret_key)
+        if any(item is not None for item in fields):
+            if any(item is None for item in fields):
+                raise ValueError(
+                    "SANTA_BACKUP_S3_*: задайте SANTA_BACKUP_S3_ENDPOINT, SANTA_BACKUP_S3_BUCKET, "
+                    "SANTA_BACKUP_S3_ACCESS_KEY и SANTA_BACKUP_S3_SECRET_KEY одновременно"
+                )
+        return self
+
+
+def is_weak_backup_key(value: str) -> bool:
+    cleaned = value.strip()
+    if len(cleaned) < 32:
+        return True
+    lowered = cleaned.lower()
+    if "change-me" in lowered or "changeme" in lowered or "santa" in lowered:
+        return True
+    return len(set(cleaned)) < 10
 
 
 class Settings(BaseSettings):
@@ -137,6 +201,7 @@ class Settings(BaseSettings):
         default=15.0, ge=0.1, description="Как часто фоновая задача проверяет даты"
     )
     log_level: str = Field(default="INFO", description="Уровень JSON-логов")
+    backup: BackupSettings = Field(default_factory=BackupSettings, description="Резервное копирование")
 
     @model_validator(mode="before")
     @classmethod
@@ -269,6 +334,10 @@ class Settings(BaseSettings):
             unsafe.append("SANTA_DOCS_ENABLED=false")
         if _database_password(self.database_url) in (None, "", "santa"):
             unsafe.append("пароль в SANTA_DATABASE_URL")
+        if self.backup.enabled:
+            key = self.backup.key.get_secret_value() if self.backup.key is not None else ""
+            if is_weak_backup_key(key):
+                unsafe.append("SANTA_BACKUP_KEY (не короче 32 случайных символов)")
         if unsafe:
             raise ValueError("небезопасная prod-конфигурация: " + ", ".join(unsafe))
         return self

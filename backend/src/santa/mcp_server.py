@@ -1,12 +1,26 @@
-from typing import Any
+import asyncio
+from typing import Annotated, Any
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import Field
 
+from santa.backup.service import BackupService
 from santa.core.app import AppContext
+from santa.core.errors import AppError
 from santa.core.mcp import ScopedFastMCP, current_scopes, register_tool
 from santa.core.module import ModuleSpec
 from santa.core.scopes import scope_allows
+
+
+def require_confirmation(confirm: bool, action: str) -> None:
+    if not confirm:
+        raise AppError(
+            "confirmation_required",
+            "Нужно подтверждение: передайте confirm=true",
+            400,
+            {"action": action},
+        )
 
 
 def build_mcp_server(ctx: AppContext, specs: list[ModuleSpec]) -> FastMCP:
@@ -56,5 +70,33 @@ def build_mcp_server(ctx: AppContext, specs: list[ModuleSpec]) -> FastMCP:
                 },
             },
         }
+
+    @tool("backup_create", "Создаёт зашифрованную резервную копию PostgreSQL и отвечает её манифестом.")
+    async def backup_create() -> dict[str, Any]:
+        service = BackupService(settings)
+        manifest = await asyncio.to_thread(service.create)
+        return manifest.model_dump(mode="json")
+
+    @tool("backup_list", "Показывает резервные копии из локального тома и S3, новые первыми.")
+    async def backup_list() -> dict[str, Any]:
+        service = BackupService(settings)
+        manifests = await asyncio.to_thread(service.list_backups)
+        return {"backups": [manifest.model_dump(mode="json") for manifest in manifests]}
+
+    @tool(
+        "backup_restore",
+        "Восстанавливает копию во временную или указанную БД с проверкой манифеста и SHA-256. Нужен confirm=true.",
+    )
+    async def backup_restore(
+        name: Annotated[str | None, Field(description="Имя копии; пусто — последняя", max_length=128)] = None,
+        target_database: Annotated[
+            str | None,
+            Field(description="Целевая база; пусто — временная база, рабочая не затирается", max_length=63),
+        ] = None,
+        confirm: Annotated[bool, Field(description="true — подтвердить восстановление")] = False,
+    ) -> dict[str, Any]:
+        require_confirmation(confirm, "backup_restore")
+        service = BackupService(settings)
+        return await asyncio.to_thread(service.restore, name, target_database, confirm)
 
     return mcp

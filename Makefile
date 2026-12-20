@@ -2,7 +2,9 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 DEMO_ADMIN_CONTACT ?= demo-admin@santa.example
 
-.PHONY: help env env-perms up down logs test lint seed demo smoke smoke-prod
+.PHONY: help env env-perms up down logs test lint seed demo smoke smoke-prod backup backup-verify backup-list
+
+BACKUP ?=
 
 help:
 	@echo "make env    — создать .env из .env.example со случайными секретами и паролем БД"
@@ -16,6 +18,9 @@ help:
 	@echo "make lint   — ruff, mypy и проверки frontend"
 	@echo "make seed   — идемпотентный сид-демо"
 	@echo "make demo   — сценарий прогона бэкенда"
+	@echo "make backup  — создать зашифрованную резервную копию БД в prod-стеке"
+	@echo "make backup-verify — проверить копию (BACKUP=имя, по умолчанию последняя)"
+	@echo "make backup-list — показать резервные копии"
 
 env:
 	@umask 077; \
@@ -37,6 +42,7 @@ env:
 	}; \
 	ensure_secret SANTA_MCP_TOKEN 32; \
 	ensure_secret SANTA_CMS_TOKEN_KEY 32; \
+	ensure_secret SANTA_BACKUP_KEY 32; \
 	password="$$(grep -E '^POSTGRES_PASSWORD=' .env | tail -n1 | cut -d= -f2-)"; \
 	if [ -z "$$password" ]; then \
 		password="$$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"; \
@@ -113,3 +119,12 @@ smoke: env
 
 smoke-prod:
 	SMOKE_PROD=1 bash scripts/smoke.sh
+
+backup:
+	docker compose -f docker-compose.prod.yml run --rm backup python -m santa.backup create
+
+backup-verify:
+	docker compose -f docker-compose.prod.yml run --rm backup python -m santa.backup verify $(BACKUP)
+
+backup-list:
+	docker compose -f docker-compose.prod.yml run --rm backup python -m santa.backup list

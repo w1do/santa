@@ -1,6 +1,6 @@
 import re
 
-ALL_SCOPES = frozenset({"content.read", "content.write", "payments.write", "admin", "auth"})
+ALL_SCOPES = frozenset({"content.read", "content.write", "payments.write", "backup.manage", "admin", "auth"})
 SCOPE_ALIASES = {
     "read": "content.read",
     "write": "content.write",
@@ -31,6 +31,9 @@ TOOL_SCOPES: dict[str, str | None] = {
     "admin_config_update": "admin",
     "admin_results_freeze": "admin",
     "admin_draw": "admin",
+    "backup_create": "backup.manage",
+    "backup_list": "backup.manage",
+    "backup_restore": "backup.manage",
 }
 MIN_TOKEN_LENGTH = 16
 
