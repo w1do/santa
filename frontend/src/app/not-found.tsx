@@ -2,6 +2,8 @@ import Link from "next/link";
 
 import { GiftIcon } from "@/shared/ui/icons";
 
+export const dynamic = "force-dynamic";
+
 export default function NotFound() {
   return (
     <main id="main" className="flex min-h-dvh flex-col items-center justify-center px-4 py-16 text-center">

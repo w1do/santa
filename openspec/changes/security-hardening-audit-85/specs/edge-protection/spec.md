@@ -47,7 +47,7 @@ Middleware MUST отклонять запрос, у которого `Content-Le
 - **THEN** запрос обрабатывается штатно, подпись вебхука проверяется по исходным байтам
 
 ### Requirement: CSP и HSTS фронтенда
-`frontend/next.config.ts` SHALL в production отдавать `Strict-Transport-Security: max-age=31536000; includeSubDomains` и CSP: `default-src 'self'`, `script-src`/`style-src` с `'unsafe-inline'`, `img-src 'self' data:`, `font-src 'self'`, `connect-src 'self' wss:`, `frame-ancestors 'none'`, `base-uri 'self'`, `object-src 'none'`. Заголовки `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy` MUST сохраняться; в development HSTS MUST не добавляться.
+`frontend/src/proxy.ts` SHALL формировать CSP с nonce на каждый запрос (`default-src 'self'`, `script-src` с nonce и `'strict-dynamic'`, `style-src 'self' 'unsafe-inline'`, `img-src 'self' data:`, `font-src 'self'`, `connect-src 'self' wss:`, `frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'`, `object-src 'none'`) и передавать nonce в запрос через `x-nonce`. `frontend/next.config.ts` SHALL в production отдавать `Strict-Transport-Security: max-age=31536000; includeSubDomains`, а также заголовки `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`; в development HSTS MUST не добавляться.
 
 #### Scenario: Prod-ответ фронтенда
 - **WHEN** страница отдаётся production-сборкой Next.js

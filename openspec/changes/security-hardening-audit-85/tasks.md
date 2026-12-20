@@ -56,7 +56,7 @@
 ## P2. Средние риски
 
 ### 8. Заголовки, WebSocket, лимиты (пункт 8)
-- [x] 8.1 Добавить в `frontend/next.config.ts` CSP и HSTS для production, сохранить остальные заголовки, не отдавать HSTS в dev
+- [x] 8.1 Добавить CSP и HSTS для production (сейчас CSP с nonce формирует `frontend/src/proxy.ts`, `frontend/next.config.ts` держит остальные заголовки и HSTS), сохранить остальные заголовки, не отдавать HSTS в dev
 - [x] 8.2 В WebSocket (`modules/realtime/router.py`, `core/hub.py`) проверять Origin по `SANTA_CORS_ORIGINS` до `accept`, лимитировать соединения на IP и всего, размер сообщения (`SANTA_WS_MAX_MESSAGE_BYTES`) и частоту сообщений
 - [x] 8.3 Добавить `SANTA_RATE_LIMIT_PUBLIC_PER_MINUTE` на `/feed`, `/stats`, `/leaderboard` и `SANTA_RATE_LIMIT_WEBHOOK_PER_MINUTE` на вебхук и dev-мок
 - [x] 8.4 Добавить `SANTA_RATE_LIMIT_MCP_PER_MINUTE` на MCP-вызовы по токену
