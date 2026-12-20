@@ -106,7 +106,7 @@ pnpm --dir frontend test:e2e
 - Для локальной разработки нужен backend на `http://localhost:8300`: `pnpm --dir frontend dev` поднимает фронт на 3000.
 - `test:ui` запускает Playwright против prod-сборки на порту 3400 с моками API через `page.route` (перед запуском нужен `build`). `test:e2e` идёт на живой стек `http://localhost:3300` и пропускает спек, если backend недоступен.
 - Вход в демо: админ с явным контактом из `SANTA_DEMO_ADMIN_CONTACT`/`SANTA_ADMIN_CONTACTS`, участники `demo1@santa.local` … `demo15@santa.local`; вход и регистрация — по email и паролю через CMS.
-- Переменные: `BACKEND_URL` (по умолчанию `http://localhost:8300`, в docker — `http://backend:8000`), `NEXT_PUBLIC_WS_URL`, `NEXT_PUBLIC_SITE_URL`.
+- Переменные: `BACKEND_URL` (по умолчанию `http://localhost:8300`, в docker — `http://backend:8000`, в Dokploy — `http://santa-backend:8000`), `NEXT_PUBLIC_WS_URL`, `NEXT_PUBLIC_SITE_URL`.
 - CSP с nonce на каждый запрос формирует `frontend/src/proxy.ts` (Next.js proxy): заголовок уходит в ответ и в запрос как `x-nonce`. `frontend/next.config.ts` держит остальные заголовки (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`) и `Strict-Transport-Security` в production (в dev HSTS не выставляется). Прокси `/api/v1` добавляет реальный адрес клиента в `X-Forwarded-For`.
 - Lighthouse: поднять прод на 3300 и выполнить `CHROME_PATH=<chrome> pnpm --dir frontend lighthouse`; бюджеты и ассерты — `frontend/lighthouserc.json`. Скриншоты экранов Playwright кладёт в `frontend/tests/screenshots/` (не коммитятся).
 - Ассеты фона пересобираются из референса скриптом `pnpm --dir frontend assets` (нужен PNG-референс в корне репозитория).

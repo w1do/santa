@@ -96,6 +96,16 @@ Compose сам выставляет `SANTA_ENV=prod`, `SANTA_COOKIE_SECURE=true`
 
 Обновление: копия БД, затем push в `main` и Deploy в Dokploy (или Deploy вручную); `migrate` применяет миграции до старта `backend`. Откат: вернуть предыдущий коммит в `main` (revert) и выполнить Deploy, затем при необходимости восстановить копию, снятую до выката: остановить `backend` и `frontend`, выполнить `docker compose -f docker-compose.dokploy.yml run --rm backup python -m santa.backup restore <имя> --target-db <имя_базы> --force`, поднять стек. Схема и данные восстанавливаются по [backup.md](backup.md).
 
+### Выкат santa.w1do.ru
+
+Прод-стек santa.w1do.ru живёт в Dokploy, проект Santa (production). База — Postgres 16 отдельным сервисом `santa-db` в сети `dokploy-network`. Compose-сервис собран из GitHub `w1do/santa`, ветка `main`, путь `./docker-compose.dokploy.yml`, autoDeploy включён: push в `main` перезапускает стек.
+
+Домены (TLS letsencrypt): `santa.w1do.ru`, путь `/` → `frontend:3000`, путь `/api/v1/ws` → `backend:8000`. В окружении заданы `SANTA_TRUSTED_PROXIES=172.16.0.0/12` и `SANTA_MCP_SCOPES=content.read,backup.manage`; остальные переменные — по шагам выше и в [env.md](env.md).
+
+Секреты (`SANTA_BACKUP_KEY`, `SANTA_CMS_TOKEN_KEY`, `SANTA_MCP_TOKEN`, пароль БД) лежат в vault, проект «Santa». В документацию и чат значения не попадают.
+
+WebSocket проверять через `curl --http1.1`: по HTTP/2 upgrade не идёт.
+
 ## CI
 
 Джоба `prod-config` в `.github/workflows/ci.yml` проверяет `docker compose -f docker-compose.prod.yml config --quiet`, `docker compose -f docker-compose.dokploy.yml config --quiet` и что `Settings` стартует в `prod` с окружением, которое собирают оба compose-файла. Локально та же проверка — `docker compose -f docker-compose.prod.yml config --quiet` и `docker compose -f docker-compose.dokploy.yml config --quiet` с заполненным `.env`.
