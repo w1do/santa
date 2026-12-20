@@ -36,6 +36,17 @@ class FakeRedis:
         self.closed = True
 
 
+class FailingRedis:
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def eval(self, script: str, numkeys: int, key: str, *args: Any) -> int:
+        raise ConnectionError("redis unavailable")
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
 def make_request(peer: str, forwarded_for: str | None = None) -> Request:
     headers: list[tuple[bytes, bytes]] = []
     if forwarded_for is not None:
@@ -136,6 +147,36 @@ async def test_redis_limiter_shares_counter_between_instances() -> None:
     assert await first_worker.allow("auth:198.51.100.7", limit=2, window_seconds=60)
     await first_worker.close()
     assert fake.closed
+
+
+@pytest.mark.asyncio
+async def test_redis_limiter_fails_open_with_warning(capsys: pytest.CaptureFixture[str]) -> None:
+    from santa.core.logs import configure_logging
+
+    configure_logging("WARNING")
+    fake = FailingRedis()
+    limiter = RedisRateLimiter("redis://unused", client=fake)
+    assert await limiter.allow("auth:198.51.100.7", limit=1, window_seconds=60)
+    assert await limiter.allow("auth:198.51.100.7", limit=1, window_seconds=60)
+    assert limiter.fail_open_count == 2
+    assert "Rate limiter Redis недоступен" in capsys.readouterr().out
+    await limiter.close()
+    assert fake.closed
+
+
+@pytest.mark.asyncio
+async def test_public_endpoint_survives_redis_failure(settings: Settings) -> None:
+    settings.redis_url = "redis://127.0.0.1:5999/0"
+    await reset_schema(settings)
+    application = create_test_app(settings, FakeCmsClient())
+    async with application.router.lifespan_context(application):
+        transport = httpx.ASGITransport(app=application)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get("/api/v1/feed")
+            assert response.status_code == 200
+        limiter = application.state.ctx.rate_limiter
+        assert isinstance(limiter, RedisRateLimiter)
+        assert limiter.fail_open_count >= 1
 
 
 @pytest.mark.asyncio

@@ -1,11 +1,12 @@
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import structlog
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -30,6 +31,9 @@ from santa.modules.cms.fake import FakeCmsClient, build_fake_pay_router
 from santa.settings import Settings
 
 logger = structlog.get_logger("santa.main")
+
+READY_DATABASE_TIMEOUT_SECONDS = 2.0
+READY_REDIS_TIMEOUT_SECONDS = 1.0
 
 
 async def run_background(ctx: AppContext) -> None:
@@ -124,12 +128,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/ready", tags=["health"])
     async def ready() -> JSONResponse:
+        checks: dict[str, str] = {}
         try:
-            async with engine.connect() as connection:
-                await connection.execute(text("SELECT 1"))
+            async with asyncio.timeout(READY_DATABASE_TIMEOUT_SECONDS):
+                async with engine.connect() as connection:
+                    await connection.execute(text("SELECT 1"))
+            checks["database"] = "ok"
         except Exception:
             logger.warning("База данных недоступна")
-            return JSONResponse(status_code=503, content=error_payload("not_ready", "База данных недоступна"))
+            checks["database"] = "unavailable"
+        if resolved.redis_url:
+            redis = Redis.from_url(
+                resolved.redis_url,
+                socket_connect_timeout=READY_REDIS_TIMEOUT_SECONDS,
+                socket_timeout=READY_REDIS_TIMEOUT_SECONDS,
+            )
+            try:
+                async with asyncio.timeout(READY_REDIS_TIMEOUT_SECONDS):
+                    await redis.ping()
+                checks["redis"] = "ok"
+            except Exception:
+                logger.warning("Redis недоступен")
+                checks["redis"] = "unavailable"
+            finally:
+                with suppress(Exception):
+                    await redis.aclose()
+        if any(status != "ok" for status in checks.values()):
+            return JSONResponse(
+                status_code=503,
+                content=error_payload("not_ready", "Сервис не готов", {"checks": checks}),
+            )
         return JSONResponse(status_code=200, content={"status": "ready"})
 
     app.add_middleware(

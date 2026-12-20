@@ -56,17 +56,23 @@ class MemoryRateLimiter:
 class RedisRateLimiter:
     def __init__(self, url: str, *, client: Any | None = None) -> None:
         self._client: Any = client if client is not None else Redis.from_url(url, decode_responses=True)
+        self.fail_open_count = 0
 
     async def allow(self, key: str, limit: int, window_seconds: float) -> bool:
         window_ms = max(1, int(window_seconds * 1000))
-        allowed = await self._client.eval(
-            SLIDING_WINDOW_SCRIPT,
-            1,
-            f"{REDIS_KEY_PREFIX}{key}",
-            window_ms,
-            limit,
-            token_hex(16),
-        )
+        try:
+            allowed = await self._client.eval(
+                SLIDING_WINDOW_SCRIPT,
+                1,
+                f"{REDIS_KEY_PREFIX}{key}",
+                window_ms,
+                limit,
+                token_hex(16),
+            )
+        except Exception as exc:
+            self.fail_open_count += 1
+            logger.warning("Rate limiter Redis недоступен — запрос пропущен", error_type=type(exc).__name__)
+            return True
         return bool(int(allowed))
 
     async def close(self) -> None:
