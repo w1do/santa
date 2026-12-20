@@ -80,11 +80,11 @@
 | `SANTA_FRONTEND_PORT` | нет | порт frontend на хосте в dev-стеке | compose (dev), Makefile, smoke.sh |
 | `SANTA_TEST_DATABASE_URL` (секрет) | нет | база для pytest | backend (tests), Makefile |
 | `SANTA_DEMO_API_URL` | нет | адрес API для демо-сценария | backend (demo) |
-| `BACKEND_URL` | нет, compose задаёт адрес сервиса backend | адрес backend для серверных компонентов и прокси `/api/v1` | frontend, compose |
+| `BACKEND_URL` | нет, compose задаёт адрес сервиса backend | адрес backend для серверных компонентов и прокси `/api/v1`; в Dokploy по умолчанию `http://santa-backend:8000` — уникальный DNS-алиас в сети `dokploy-network` | frontend, compose |
 | `NEXT_PUBLIC_API_URL` | да | публичный адрес API для сборки фронтенда | frontend, compose |
 | `NEXT_PUBLIC_WS_URL` | да | публичный адрес WebSocket | frontend, compose |
 | `NEXT_PUBLIC_SITE_URL` | да | публичный адрес сайта: canonical, OG, sitemap и `SITE_ADDRESS` для Caddy | frontend, compose, caddy |
 
 `SITE_ADDRESS` в Caddy не задаётся в `.env` отдельно: compose подставляет в него значение `NEXT_PUBLIC_SITE_URL`. Переменные `SANTA_CMS_API`, `SANTA_CMS_ID`, `SANTA_CMS_API_KEY`, `PAYMENT_RETURN_URL` — алиасы основных имён, использовать их одновременно не нужно.
 
-В `docker-compose.dokploy.yml` сервиса `postgres` нет: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` нужны только `docker-compose.prod.yml`, а приложение, `migrate`, `backup` и `/ready` работают с внешней базой из `SANTA_DATABASE_URL`. `SANTA_TRUSTED_PROXIES` там обязателен из окружения (сети Traefik `dokploy-network` и внутренней сети стека), а `NEXT_PUBLIC_SITE_URL` задаёт публичный домен для Traefik. Состав обязательных переменных и домены — в [deploy.md](deploy.md#dokploy).
+В `docker-compose.dokploy.yml` сервиса `postgres` нет: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` нужны только `docker-compose.prod.yml`, а приложение, `migrate`, `backup` и `/ready` работают с внешней базой из `SANTA_DATABASE_URL`. `SANTA_REDIS_URL` там задан как `redis://redis:6379/0`: `redis` подключён только к внутренней сети `santa`. `migrate`, `backend`, `backup` и `frontend` подключены также к `dokploy-network` с уникальными алиасами `santa-migrate`, `santa-backend`, `santa-backup` и `santa-frontend`; при переопределении `BACKEND_URL` используйте уникальный алиас, а не имя `backend`. `SANTA_TRUSTED_PROXIES` там обязателен из окружения (сети Traefik `dokploy-network` и внутренней сети стека), а `NEXT_PUBLIC_SITE_URL` задаёт публичный домен для Traefik. Состав обязательных переменных и домены — в [deploy.md](deploy.md#dokploy).

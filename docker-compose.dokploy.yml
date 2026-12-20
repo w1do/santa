@@ -78,6 +78,11 @@ services:
   migrate:
     <<: *backend
     command: ["alembic", "-c", "alembic.ini", "upgrade", "head"]
+    networks:
+      santa:
+      dokploy-network:
+        aliases:
+          - santa-migrate
     restart: "no"
 
   backend:
@@ -88,8 +93,10 @@ services:
     volumes:
       - backups:/backups
     networks:
-      - santa
-      - dokploy-network
+      santa:
+      dokploy-network:
+        aliases:
+          - santa-backend
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -108,6 +115,11 @@ services:
     command: ["python", "-m", "santa.backup", "daemon"]
     volumes:
       - backups:/backups
+    networks:
+      santa:
+      dokploy-network:
+        aliases:
+          - santa-backup
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -129,15 +141,17 @@ services:
         NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL не задан}"
         NEXT_PUBLIC_WS_URL: "${NEXT_PUBLIC_WS_URL:?NEXT_PUBLIC_WS_URL не задан}"
     environment:
-      BACKEND_URL: "${BACKEND_URL:-http://backend:8000}"
+      BACKEND_URL: "${BACKEND_URL:-http://santa-backend:8000}"
       NEXT_PUBLIC_SITE_URL: "${NEXT_PUBLIC_SITE_URL:?NEXT_PUBLIC_SITE_URL не задан}"
       NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:?NEXT_PUBLIC_API_URL не задан}"
       NEXT_PUBLIC_WS_URL: "${NEXT_PUBLIC_WS_URL:?NEXT_PUBLIC_WS_URL не задан}"
     expose:
       - "3000"
     networks:
-      - santa
-      - dokploy-network
+      santa:
+      dokploy-network:
+        aliases:
+          - santa-frontend
     depends_on:
       backend:
         condition: service_healthy

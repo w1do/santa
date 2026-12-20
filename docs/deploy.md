@@ -62,9 +62,9 @@ Compose сам выставляет `SANTA_ENV=prod`, `SANTA_COOKIE_SECURE=true`
 
 ## Dokploy
 
-`docker-compose.dokploy.yml` — вариант для Dokploy: наружу только Traefik, `ports` и Caddy нет, Postgres в стек не входит. Образы backend и frontend Dokploy собирает из репозитория, `NEXT_PUBLIC_*` передаются build args из окружения.
+`docker-compose.dokploy.yml` — вариант для Dokploy: наружу только Traefik, `ports` и Caddy нет, Postgres в стек не входит. Образы backend и frontend Dokploy собирает из репозитория, `NEXT_PUBLIC_*` передаются build args из окружения. `redis` живёт только во внутренней сети `santa`, а `migrate`, `backend`, `backup` и `frontend` подключены также к `dokploy-network`, чтобы видеть внешнюю базу Dokploy и быть доступными Traefik. В `dokploy-network` у них уникальные DNS-алиасы `santa-migrate`, `santa-backend`, `santa-backup`, `santa-frontend`: имена сервисов в общей сети могут совпасть с другим стеком, поэтому внутренние обращения идут по уникальным алиасам, в частности `BACKEND_URL=http://santa-backend:8000` по умолчанию.
 
-1. Создать базу отдельным сервисом Dokploy (PostgreSQL 16) или взять внешний сервер. Строка подключения в формате `postgresql+asyncpg://<пользователь>:<пароль>@<хост>:5432/<база>` идёт в `SANTA_DATABASE_URL`. Сервиса `postgres` в стеке нет: `migrate`, `backend`, `backup` и `/ready` работают только с этим URL. Для `backup_restore` и `verify` пользователю нужно право `CREATEDB`: они создают временную базу через служебную базу `postgres` того же сервера.
+1. Создать базу отдельным сервисом Dokploy (PostgreSQL 16) или взять внешний сервер. Строка подключения в формате `postgresql+asyncpg://<пользователь>:<пароль>@<хост>:5432/<база>` идёт в `SANTA_DATABASE_URL`. Сервиса `postgres` в стеке нет: `migrate`, `backend`, `backup` и `/ready` работают только с этим URL. Сервис базы должен быть подключён к `dokploy-network`, иначе DNS-имя хоста из `SANTA_DATABASE_URL` не резолвится из `migrate` и `backup`. Для `backup_restore` и `verify` пользователю нужно право `CREATEDB`: они создают временную базу через служебную базу `postgres` того же сервера.
 2. Создать Compose-сервис из GitHub `w1do/santa`, ветка `main`, compose path `./docker-compose.dokploy.yml`. Сеть `dokploy-network` создаёт сам Dokploy.
 3. Заполнить Environment. Обязательные значения, которые требует compose:
    - база: `SANTA_DATABASE_URL`;
